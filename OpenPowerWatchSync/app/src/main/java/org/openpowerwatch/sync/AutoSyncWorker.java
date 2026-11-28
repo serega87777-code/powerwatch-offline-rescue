@@ -12,6 +12,7 @@ import android.os.VibratorManager;
 
 import androidx.annotation.NonNull;
 import androidx.work.BackoffPolicy;
+import androidx.work.Data;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
@@ -20,6 +21,7 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import java.util.Calendar;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -29,12 +31,13 @@ import java.util.concurrent.TimeUnit;
  * Background auto-sync.
  * Режим: синк на ближайший восход/закат (по SunTimes),
  * плюс страховочный периодический синк раз в 12 часов.
- * После синка — вибрация-подтверждение (если включена галочкой).
+ * После синка — вибрация по типу события (если включена галочкой).
  */
 public class AutoSyncWorker extends Worker {
 
     private static final String WORK_NAME = "powerwatch-autosync";
     private static final String SUN_WORK_NAME = "powerwatch-sunsync";
+    private static final String KEY_TYPE = "type";
 
     /** Флаг успеха последнего синка (для вибрации). */
     private boolean lastOk;
@@ -54,8 +57,20 @@ public class AutoSyncWorker extends Worker {
             // на ближайший восход или закат. Цепочка замыкается сама.
             scheduleNextSunSync(getApplicationContext());
         }
-        buzz(getApplicationContext(), lastOk);
+        boolean enabled = getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("vibrate_on_sync", true);
+        if (enabled) {
+            vibrateByType(getApplicationContext(), eventKind(), lastOk);
+        }
         return r;
+    }
+
+    /** Какое событие мы отрабатываем: берём метку из данных задачи, при отсутствии — грубая оценка по времени суток. */
+    private String eventKind() {
+        String t = getInputData().getString(KEY_TYPE);
+        if (t != null) return t;
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        return hour < 12 ? "sunrise" : "sunset";
     }
 
     private Result syncAll() {
@@ -98,25 +113,33 @@ public class AutoSyncWorker extends Worker {
         return anyOk[0] ? Result.success() : Result.retry();
     }
 
-    /** Вибрация-подтверждение: один короткий «бум» на успех, двойной — на неудачу. */
-    private static void buzz(Context context, boolean ok) {
-        boolean enabled = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getBoolean("vibrate_on_sync", true);
-        if (!enabled) return;
-
-        Vibrator vibrator;
+    /**
+     * Вибрация по типу события (публичный — вызывается и тестовыми кнопками).
+     * Восход: один длинный 1200 мс. Закат: пять коротких по 200 мс с паузами 300.
+     * Ошибка: три длинных по 800 мс с паузами 400.
+     */
+    public static void vibrateByType(Context ctx, String type, boolean ok) {
+        Vibrator v;
         if (Build.VERSION.SDK_INT >= 31) {
-            VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
             if (vm == null) return;
-            vibrator = vm.getDefaultVibrator();
+            v = vm.getDefaultVibrator();
         } else {
-            vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
         }
-        if (vibrator == null || !vibrator.hasVibrator()) return;
+        if (v == null || !v.hasVibrator()) return;
 
-        long[] pattern = ok ? new long[]{0, 120}              // один «бум» — успех
-                            : new long[]{0, 120, 150, 120};   // «бум-бум» — неудача
-        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1));
+        if (!ok) { // ошибка: три длинных
+            long[] timings = {0, 800, 400, 800, 400, 800};
+            v.vibrate(VibrationEffect.createWaveform(timings, -1));
+            return;
+        }
+        if ("sunrise".equals(type)) { // восход: один длинный
+            v.vibrate(VibrationEffect.createOneShot(1200, VibrationEffect.DEFAULT_AMPLITUDE));
+        } else { // закат и тест: пять коротких
+            long[] timings = {0, 200, 300, 200, 300, 200, 300, 200, 300, 200};
+            v.vibrate(VibrationEffect.createWaveform(timings, -1));
+        }
     }
 
     /** Ставит одноразовый синк на ближайший восход или закат. */
@@ -124,8 +147,14 @@ public class AutoSyncWorker extends Worker {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
         if (next == -1) return;
+        // Определяем, восход это или закат: событие до полудня — восход, после — закат.
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(next);
+        String type = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
+        Data data = new Data.Builder().putString(KEY_TYPE, type).build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInitialDelay(next - now, TimeUnit.MILLISECONDS)
+                .setInputData(data)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                 .build();
         WorkManager.getInstance(context).enqueueUniqueWork(SUN_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
@@ -149,4 +178,5 @@ public class AutoSyncWorker extends Worker {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
         WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
     }
-}
+                      }
+        
