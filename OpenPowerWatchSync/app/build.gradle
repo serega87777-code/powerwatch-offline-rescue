@@ -1,5 +1,11 @@
 plugins { id "com.android.application" }
 
+// Считаем один раз в начале, без хитрых выражений в аргументах.
+// versionCode: число секунд с 1 января 2025 — каждая сборка больше предыдущей.
+// versionName: дата и время сборки, например 0.2.1128.2005
+def buildCode = (System.currentTimeMillis() - 1735689600000L) as Integer
+def buildName = "0.2." + new Date().format("MMdd.HHmm")
+
 android {
     namespace "org.openpowerwatch.sync"
     compileSdk 35
@@ -8,13 +14,8 @@ android {
         applicationId "org.openpowerwatch.sync"
         minSdk 23
         targetSdk 35
-
-        // versionCode считается сам: число секунд с начала 2025 года.
-        // Каждая новая сборка гарантированно больше предыдущей.
-        versionCode (int) ((System.currentTimeMillis() / 1000L) - 1735689600L)
-
-        // versionName тоже сам: показывает дату и время сборки
-        versionName "0.2." + new Date().format("MMdd.HHmm")
+        versionCode buildCode
+        versionName buildName
     }
 }
 
