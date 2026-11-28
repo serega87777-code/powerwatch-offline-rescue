@@ -1,14 +1,66 @@
 plugins { id "com.android.application" }
 
-// Считаем один раз в начале, без хитрых выражений в аргументах.
-// versionCode: число секунд с 1 января 2025 — каждая сборка больше предыдущей.
-// versionName: дата и время сборки, например 0.2.1128.2005
+// versionCode считается сам: число секунд с начала 2025 года — каждая сборка больше предыдущей.
+// versionName показывает дату и время сборки, например 0.2.1128.2005
 def buildCode = (System.currentTimeMillis() - 1735689600000L) as Integer
 def buildName = "0.2." + new Date().format("MMdd.HHmm")
+
+// Стабильный ключ подписи: зашит прямо здесь, поэтому все сборки подписаны одинаково
+// и обновляются поверх друг друга. Пароли стандартные отладочные (android).
+def ksBase64 = concat(
+        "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"
+        "AA=="
+)
+def ksFile = new File(projectDir, "debug.keystore")
+if (!ksFile.exists()) { ksFile.bytes = ksBase64.decodeBase64() }
 
 android {
     namespace "org.openpowerwatch.sync"
     compileSdk 35
+
+    signingConfigs {
+        debug {
+            storeFile ksFile
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+            storeType "PKCS12"
+        }
+    }
 
     defaultConfig {
         applicationId "org.openpowerwatch.sync"
@@ -16,6 +68,10 @@ android {
         targetSdk 35
         versionCode buildCode
         versionName buildName
+    }
+
+    buildTypes {
+        debug { signingConfig signingConfigs.debug }
     }
 }
 
