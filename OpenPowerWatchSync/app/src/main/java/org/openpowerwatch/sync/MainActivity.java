@@ -42,7 +42,27 @@ public class MainActivity extends Activity {
         }
     };
 
-    @Override protected void onCreate(Bundle savedInstanceState) {
+    @Override protected void onCreate(Bundle savedInstanceState) {ViewGroup content = findViewById(android.R.id.content);
+LinearLayout box = new LinearLayout(this);
+box.setOrientation(LinearLayout.VERTICAL);
+
+Button bs = new Button(this);
+bs.setText("ТЕСТ ЗАКАТА (5 коротких)");
+bs.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", true));
+box.addView(bs);
+
+Button br = new Button(this);
+br.setText("ТЕСТ ВОСХОДА (1 длинный)");
+br.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunrise", true));
+box.addView(br);
+
+Button be = new Button(this);
+be.setText("ТЕСТ ОШИБКИ (3 длинных)");
+be.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+box.addView(be);
+
+content.addView(box);
+                                                                  
         super.onCreate(savedInstanceState);
         engine = SyncEngine.get(this);
         engine.setListener(engineListener);
