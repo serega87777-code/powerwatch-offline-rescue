@@ -28,7 +28,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -284,9 +283,9 @@ public class MainActivity extends Activity {
             JSONObject prefs = root.optJSONObject("prefs");
             if (prefs != null) {
                 SharedPreferences.Editor ed = getPrefs().edit();
-                if (prefs.has("autosync")) ed.putBoolean("autosync", prefs.getBoolean("autosync", false));
-                if (prefs.has("vibrate_on_sync")) ed.putBoolean("vibrate_on_sync", prefs.getBoolean("vibrate_on_sync", true));
-                if (prefs.has("last_mac")) ed.putString("last_mac", prefs.getString("last_mac", ""));
+                if (prefs.has("autosync")) ed.putBoolean("autosync", prefs.optBoolean("autosync", false));
+                if (prefs.has("vibrate_on_sync")) ed.putBoolean("vibrate_on_sync", prefs.optBoolean("vibrate_on_sync", true));
+                if (prefs.has("last_mac")) ed.putString("last_mac", prefs.optString("last_mac", ""));
                 ed.apply();
             }
             // Обновляем экран под восстановленные значения (слушатели сработают и перепланируют автосинк)
@@ -369,5 +368,5 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-            }
-                
+    }
+                     
