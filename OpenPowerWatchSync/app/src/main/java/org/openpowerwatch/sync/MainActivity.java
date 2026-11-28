@@ -4,8 +4,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothDevice;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -17,8 +19,16 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,9 +36,14 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
 
+    private static final int REQ_EXPORT = 101;
+    private static final int REQ_IMPORT = 102;
+
     private TextView status;
     private TextView logView;
     private EditText macInput;
+    private CheckBox autoBox;
+    private CheckBox buzzBox;
     private SyncEngine engine;
 
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
@@ -117,7 +132,7 @@ public class MainActivity extends Activity {
         });
         root.addView(clearButton);
 
-        CheckBox autoBox = new CheckBox(this);
+        autoBox = new CheckBox(this);
         autoBox.setText("Автосинк каждые 12 часов");
         autoBox.setChecked(getPrefs().getBoolean("autosync", false));
         autoBox.setOnCheckedChangeListener((b, on) -> {
@@ -132,7 +147,7 @@ public class MainActivity extends Activity {
         });
         root.addView(autoBox);
 
-        CheckBox buzzBox = new CheckBox(this);
+        buzzBox = new CheckBox(this);
         buzzBox.setText("Вибрация при автосинке (телефон)");
         buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
         buzzBox.setOnCheckedChangeListener((b, on) -> {
@@ -140,6 +155,16 @@ public class MainActivity extends Activity {
             log(on ? "Вибрация при автосинке включена" : "Вибрация при автосинке выключена");
         });
         root.addView(buzzBox);
+
+        Button exportButton = new Button(this);
+        exportButton.setText("Экспорт настроек (бэкап)");
+        exportButton.setOnClickListener(v -> exportSettings());
+        root.addView(exportButton);
+
+        Button importButton = new Button(this);
+        importButton.setText("Импорт настроек (восстановить)");
+        importButton.setOnClickListener(v -> importSettings());
+        root.addView(importButton);
 
         status = new TextView(this);
         status.setTextSize(18);
@@ -168,6 +193,115 @@ public class MainActivity extends Activity {
 
         setContentView(root);
     }
+
+    // ---------- Экспорт и импорт настроек ----------
+
+    /** Сохраняет MAC-адреса и галочки в читаемый JSON-файл через стандартный диалог Android. */
+    private void exportSettings() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "pw-backup.json");
+        try {
+            startActivityForResult(intent, REQ_EXPORT);
+        } catch (Exception e) {
+            fail("Не удалось открыть диалог сохранения: " + e.getMessage());
+        }
+    }
+
+    /** Открывает ранее сохранённый JSON и восстанавливает список часов и галочки. */
+    private void importSettings() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_IMPORT);
+        } catch (Exception e) {
+            fail("Не удалось открыть диалог выбора файла: " + e.getMessage());
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
+            writeBackup(uri);
+        } else if (requestCode == REQ_IMPORT) {
+            readBackup(uri);
+        }
+    }
+
+    private void writeBackup(Uri uri) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("app", "OpenPWSync");
+            root.put("version", 1);
+            root.put("saved", new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date()));
+
+            JSONArray macs = new JSONArray();
+            for (String m : SyncEngine.savedMacs(this)) macs.put(m);
+            root.put("macs", macs);
+
+            JSONObject prefs = new JSONObject();
+            prefs.put("autosync", getPrefs().getBoolean("autosync", false));
+            prefs.put("vibrate_on_sync", getPrefs().getBoolean("vibrate_on_sync", true));
+            String lastMac = getPrefs().getString("last_mac", "");
+            if (!lastMac.isEmpty()) prefs.put("last_mac", lastMac);
+            root.put("prefs", prefs);
+
+            OutputStream out = getContentResolver().openOutputStream(uri);
+            if (out == null) { fail("Не удалось открыть файл для записи"); return; }
+            out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+            out.close();
+            log("Бэкап сохранён: " + macs.length() + " час(ов), автосинк=" + getPrefs().getBoolean("autosync", false));
+            setStatus("Бэкап сохранён");
+        } catch (Exception e) {
+            fail("Ошибка записи бэкапа: " + e.getMessage());
+        }
+    }
+
+    private void readBackup(Uri uri) {
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) { fail("Не удалось открыть файл"); return; }
+            byte[] buf = new byte[65536];
+            StringBuilder sb = new StringBuilder();
+            int n;
+            while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+            in.close();
+
+            JSONObject root = new JSONObject(sb.toString());
+            JSONArray macs = root.optJSONArray("macs");
+            int count = 0;
+            if (macs != null) {
+                SyncEngine.clearSavedMacs(this);
+                for (int i = 0; i < macs.length(); i++) {
+                    String m = macs.optString(i, "");
+                    if (m.length() == 17) { SyncEngine.addSavedMac(this, m); count++; }
+                }
+            }
+            JSONObject prefs = root.optJSONObject("prefs");
+            if (prefs != null) {
+                SharedPreferences.Editor ed = getPrefs().edit();
+                if (prefs.has("autosync")) ed.putBoolean("autosync", prefs.getBoolean("autosync", false));
+                if (prefs.has("vibrate_on_sync")) ed.putBoolean("vibrate_on_sync", prefs.getBoolean("vibrate_on_sync", true));
+                if (prefs.has("last_mac")) ed.putString("last_mac", prefs.getString("last_mac", ""));
+                ed.apply();
+            }
+            // Обновляем экран под восстановленные значения (слушатели сработают и перепланируют автосинк)
+            macInput.setText(getPrefs().getString("last_mac", ""));
+            buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
+            autoBox.setChecked(getPrefs().getBoolean("autosync", false));
+
+            log("Настройки восстановлены: " + count + " час(ов), автосинк=" + getPrefs().getBoolean("autosync", false));
+            setStatus("Восстановлено");
+        } catch (Exception e) {
+            fail("Ошибка чтения бэкапа: " + e.getMessage());
+        }
+    }
+
+    // ---------- Обычная логика ----------
 
     private SharedPreferences getPrefs() { return getSharedPreferences("settings", MODE_PRIVATE); }
 
