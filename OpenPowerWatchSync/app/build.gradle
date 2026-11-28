@@ -8,10 +8,16 @@ android {
         applicationId "org.openpowerwatch.sync"
         minSdk 23
         targetSdk 35
-        versionCode 1
-        versionName "0.1.0"
+
+        // versionCode считается сам: число секунд с начала 2025 года.
+        // Каждая новая сборка гарантированно больше предыдущей.
+        versionCode (int) ((System.currentTimeMillis() / 1000L) - 1735689600L)
+
+        // versionName тоже сам: показывает дату и время сборки
+        versionName "0.2." + new Date().format("MMdd.HHmm")
     }
 }
+
 dependencies {
     implementation 'androidx.work:work-runtime:2.8.1'
 }
