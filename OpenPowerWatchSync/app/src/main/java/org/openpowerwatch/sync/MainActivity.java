@@ -42,27 +42,7 @@ public class MainActivity extends Activity {
         }
     };
 
-    @Override protected void onCreate(Bundle savedInstanceState) {ViewGroup content = findViewById(android.R.id.content);
-LinearLayout box = new LinearLayout(this);
-box.setOrientation(LinearLayout.VERTICAL);
-
-Button bs = new Button(this);
-bs.setText("ТЕСТ ЗАКАТА (5 коротких)");
-bs.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", true));
-box.addView(bs);
-
-Button br = new Button(this);
-br.setText("ТЕСТ ВОСХОДА (1 длинный)");
-br.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunrise", true));
-box.addView(br);
-
-Button be = new Button(this);
-be.setText("ТЕСТ ОШИБКИ (3 длинных)");
-be.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
-box.addView(be);
-
-content.addView(box);
-                                                                  
+    @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         engine = SyncEngine.get(this);
         engine.setListener(engineListener);
@@ -170,6 +150,22 @@ content.addView(box);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        Button testSunset = new Button(this);
+        testSunset.setText("ТЕСТ ЗАКАТА (5 коротких)");
+        testSunset.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", true));
+        root.addView(testSunset);
+
+        Button testSunrise = new Button(this);
+        testSunrise.setText("ТЕСТ ВОСХОДА (1 длинный)");
+        testSunrise.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunrise", true));
+        root.addView(testSunrise);
+
+        Button testError = new Button(this);
+        testError.setText("ТЕСТ ОШИБКИ (3 длинных)");
+        testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+        root.addView(testError);
+
         setContentView(root);
     }
 
@@ -240,3 +236,4 @@ content.addView(box);
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
             }
+                
