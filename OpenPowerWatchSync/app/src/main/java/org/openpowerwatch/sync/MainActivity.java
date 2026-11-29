@@ -58,7 +58,6 @@ public class MainActivity extends Activity {
     private TextView autoStatus;
     private TextView devicesView;
     private TextView logView;
-    private TextView sub;
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
@@ -195,20 +194,6 @@ public class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         root.setBackgroundColor(bg);
 
-        TextView title = new TextView(this);
-        title.setText("Синк PowerWatch");
-        title.setTextSize(24);
-        title.setTypeface(null, 1);
-        title.setTextColor(text);
-        root.addView(title);
-
-        sub = new TextView(this);
-        sub.setText("Офлайн-синхронизация времени по BLE. Без облака и файлов производителя.");
-        sub.setTextColor(dim);
-        // Секретный переключатель: долгое нажатие показывает/прячет дополнительные кнопки
-        sub.setOnLongClickListener(v -> { toggleTests(); return true; });
-        root.addView(sub);
-
         macInput = new EditText(this);
         macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
         macInput.setSingleLine(true);
@@ -217,6 +202,8 @@ public class MainActivity extends Activity {
         macInput.setHintTextColor(dim);
         macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
         macInput.setText(getPrefs().getString("last_mac", ""));
+        // Секретный переключатель: долгое нажатие на поле MAC показывает/прячет дополнительные кнопки
+        macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(macInput);
 
         Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
