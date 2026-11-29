@@ -7,6 +7,9 @@ import android.bluetooth.BluetoothDevice;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -35,6 +38,13 @@ import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends Activity {
+
+    // ---------- Палитры (день / ночь) ----------
+    private static final int[][] C = {
+        { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A }, // светлая
+        { 0xFF0F1115, 0xFF1A2029, 0xFF1F2630, 0xFFE6EDF3, 0xFF8A93A0 }  // тёмная
+    };
+    private static final int BG = 0, INPUT = 1, BTN = 2, TEXT = 3, DIM = 4;
 
     private static final int REQ_EXPORT = 101;
     private static final int REQ_IMPORT = 102;
@@ -82,20 +92,32 @@ public class MainActivity extends Activity {
         if (engine != null) engine.setListener(null);
     }
 
+    /** Текущая палитра: 0 — светлая, 1 — тёмная (по системной теме смартфона). */
+    private int palette() {
+        int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
+    }
+
     private void buildUi() {
+        int p = palette();
+        int bg = C[p][BG], input = C[p][INPUT], btn = C[p][BTN], text = C[p][TEXT], dim = C[p][DIM];
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(16);
         root.setPadding(pad, pad, pad, pad);
+        root.setBackgroundColor(bg);
 
         TextView title = new TextView(this);
         title.setText("Синк PowerWatch");
         title.setTextSize(24);
         title.setTypeface(null, 1);
+        title.setTextColor(text);
         root.addView(title);
 
         sub = new TextView(this);
         sub.setText("Офлайн-синхронизация времени по BLE. Без облака и файлов производителя.");
+        sub.setTextColor(dim);
         // Секретный переключатель: долгое нажатие показывает/прячет дополнительные кнопки
         sub.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(sub);
@@ -104,29 +126,28 @@ public class MainActivity extends Activity {
         macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
         macInput.setSingleLine(true);
         macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        macInput.setTextColor(text);
+        macInput.setHintTextColor(dim);
+        macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
         macInput.setText(getPrefs().getString("last_mac", ""));
         root.addView(macInput);
 
-        Button scanButton = new Button(this);
-        scanButton.setText("Сканировать / выбрать часы");
+        Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
         scanButton.setOnClickListener(v -> {
             if (!hasPermissions()) { requestNeededPermissions(); return; }
             engine.startScan(8000);
         });
         root.addView(scanButton);
 
-        Button syncButton = new Button(this);
-        syncButton.setText("Синхронизировать время");
+        Button syncButton = styledButton("Синхронизировать время", btn, text);
         syncButton.setOnClickListener(v -> syncNow());
         root.addView(syncButton);
 
-        Button syncAllButton = new Button(this);
-        syncAllButton.setText("Синхронизировать все часы");
+        Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
         syncAllButton.setOnClickListener(v -> syncAll());
         root.addView(syncAllButton);
 
-        Button testAutoButton = new Button(this);
-        testAutoButton.setText("Тест автосинка сейчас");
+        Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
             if (SyncEngine.savedMacs(this).isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
             log("Запуск разовой задачи автосинка...");
@@ -134,8 +155,7 @@ public class MainActivity extends Activity {
         });
         root.addView(testAutoButton);
 
-        Button clearButton = new Button(this);
-        clearButton.setText("Очистить список часов");
+        Button clearButton = styledButton("Очистить список часов", btn, text);
         clearButton.setOnClickListener(v -> {
             SyncEngine.clearSavedMacs(this);
             log("Список сохранённых часов очищен");
@@ -144,6 +164,8 @@ public class MainActivity extends Activity {
 
         autoBox = new CheckBox(this);
         autoBox.setText("Автосинк каждые 12 часов");
+        autoBox.setTextColor(text);
+        autoBox.setButtonTintList(ColorStateList.valueOf(dim));
         autoBox.setChecked(getPrefs().getBoolean("autosync", false));
         autoBox.setOnCheckedChangeListener((b, on) -> {
             getPrefs().edit().putBoolean("autosync", on).apply();
@@ -159,6 +181,8 @@ public class MainActivity extends Activity {
 
         buzzBox = new CheckBox(this);
         buzzBox.setText("Вибрация при автосинке (телефон)");
+        buzzBox.setTextColor(text);
+        buzzBox.setButtonTintList(ColorStateList.valueOf(dim));
         buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
         buzzBox.setOnCheckedChangeListener((b, on) -> {
             getPrefs().edit().putBoolean("vibrate_on_sync", on).apply();
@@ -166,47 +190,58 @@ public class MainActivity extends Activity {
         });
         root.addView(buzzBox);
 
-        exportButton = new Button(this);
-        exportButton.setText("Экспорт настроек (бэкап)");
+        exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
         exportButton.setOnClickListener(v -> exportSettings());
         exportButton.setVisibility(View.GONE);
         root.addView(exportButton);
 
-        importButton = new Button(this);
-        importButton.setText("Импорт настроек (восстановить)");
+        importButton = styledButton("Импорт настроек (восстановить)", btn, text);
         importButton.setOnClickListener(v -> importSettings());
         importButton.setVisibility(View.GONE);
         root.addView(importButton);
 
         status = new TextView(this);
         status.setTextSize(18);
+        status.setTextColor(text);
         root.addView(status);
 
         logView = new TextView(this);
         logView.setTextSize(13);
+        logView.setTextColor(dim);
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.TRANSPARENT);
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        testSunset = new Button(this);
-        testSunset.setText("ТЕСТ ЗАКАТА (5 коротких)");
+        testSunset = styledButton("ТЕСТ ЗАКАТА (5 коротких)", btn, text);
         testSunset.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", true));
         testSunset.setVisibility(View.GONE);
         root.addView(testSunset);
 
-        testSunrise = new Button(this);
-        testSunrise.setText("ТЕСТ ВОСХОДА (1 длинный)");
+        testSunrise = styledButton("ТЕСТ ВОСХОДА (1 длинный)", btn, text);
         testSunrise.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunrise", true));
         testSunrise.setVisibility(View.GONE);
         root.addView(testSunrise);
 
-        testError = new Button(this);
-        testError.setText("ТЕСТ ОШИБКИ (3 длинных)");
+        testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
         testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
         testError.setVisibility(View.GONE);
         root.addView(testError);
 
         setContentView(root);
+
+        if (Build.VERSION.SDK_INT >= 21) {
+            getWindow().setStatusBarColor(bg);
+            getWindow().setNavigationBarColor(bg);
+        }
+    }
+
+    private Button styledButton(String label, int bgColor, int textColor) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(textColor);
+        b.setBackgroundTintList(ColorStateList.valueOf(bgColor));
+        return b;
     }
 
     private void toggleTests() {
@@ -397,5 +432,5 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-            }
+    }
             
