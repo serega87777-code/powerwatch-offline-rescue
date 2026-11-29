@@ -21,10 +21,7 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-import java.text.SimpleDateFormat;
 import java.util.Calendar;
-import java.util.Date;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -36,6 +33,7 @@ import java.util.concurrent.TimeUnit;
  * плюс страховочный периодический синк раз в 12 часов.
  * После синка — вибрация по типу события (если включена галочкой).
  * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
+ * Результат различает: успех / частично (не все часы) / ошибка.
  */
 public class AutoSyncWorker extends Worker {
 
@@ -67,13 +65,20 @@ public class AutoSyncWorker extends Worker {
         }
         setLong(app, "last_sync_time", System.currentTimeMillis());
         setFlag(app, "last_sync_ok", lastOk);
+        // Результат для индикатора: ok / partial / fail
+        String state = lastOk ? "ok" : (partialSeen[0] ? "partial" : "fail");
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putString("last_sync_state", state).apply();
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
         if (enabled) {
-            vibrateByType(app, eventKind(), lastOk);
+            vibrateByType(app, eventKind(), lastOk || partialSeen[0]);
         }
         return r;
     }
+
+    /** Метка «был частичный результат» из последнего статуса движка. */
+    private final boolean[] partialSeen = {false};
 
     /** Какое событие мы отрабатываем: берём метку из данных задачи, при отсутствии — грубая оценка по времени суток. */
     private String eventKind() {
@@ -85,6 +90,7 @@ public class AutoSyncWorker extends Worker {
 
     private Result syncAll() {
         lastOk = false;
+        partialSeen[0] = false;
         Context app = getApplicationContext();
         BluetoothManager bm = (BluetoothManager) app.getSystemService(Context.BLUETOOTH_SERVICE);
         if (bm == null || bm.getAdapter() == null || !bm.getAdapter().isEnabled()) return Result.retry();
@@ -100,7 +106,10 @@ public class AutoSyncWorker extends Worker {
             if (engine.isBusy()) { latch.countDown(); return; }
             final SyncEngine.Listener prev = engine.getListener();
             engine.setListener(new SyncEngine.Listener() {
-                @Override public void onStatus(String s) { if (prev != null) prev.onStatus("[Auto] " + s); }
+                @Override public void onStatus(String s) {
+                    if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
+                    if (prev != null) prev.onStatus("[Auto] " + s);
+                }
                 @Override public void onLog(String s) { if (prev != null) prev.onLog("[Auto] " + s); }
                 @Override public void onSyncResult(boolean ok) {
                     anyOk[0] = ok;
@@ -196,4 +205,4 @@ public class AutoSyncWorker extends Worker {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
         WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
     }
-                    }
+            }
