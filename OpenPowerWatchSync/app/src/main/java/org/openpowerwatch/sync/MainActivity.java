@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -40,10 +41,16 @@ public class MainActivity extends Activity {
 
     private TextView status;
     private TextView logView;
+    private TextView sub;
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
     private SyncEngine engine;
+
+    private Button testSunset;
+    private Button testSunrise;
+    private Button testError;
+    private boolean testsVisible = false;
 
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
         @Override public void onStatus(String s) { setStatus(s); }
@@ -85,8 +92,10 @@ public class MainActivity extends Activity {
         title.setTypeface(null, 1);
         root.addView(title);
 
-        TextView sub = new TextView(this);
+        sub = new TextView(this);
         sub.setText("Офлайн-синхронизация времени по BLE. Без облака и файлов производителя.");
+        // Секретный переключатель: долгое нажатие показывает/прячет тестовые кнопки
+        sub.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(sub);
 
         macInput = new EditText(this);
@@ -175,22 +184,34 @@ public class MainActivity extends Activity {
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        Button testSunset = new Button(this);
+        testSunset = new Button(this);
         testSunset.setText("ТЕСТ ЗАКАТА (5 коротких)");
         testSunset.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", true));
+        testSunset.setVisibility(View.GONE);
         root.addView(testSunset);
 
-        Button testSunrise = new Button(this);
+        testSunrise = new Button(this);
         testSunrise.setText("ТЕСТ ВОСХОДА (1 длинный)");
         testSunrise.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunrise", true));
+        testSunrise.setVisibility(View.GONE);
         root.addView(testSunrise);
 
-        Button testError = new Button(this);
+        testError = new Button(this);
         testError.setText("ТЕСТ ОШИБКИ (3 длинных)");
         testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+        testError.setVisibility(View.GONE);
         root.addView(testError);
 
         setContentView(root);
+    }
+
+    private void toggleTests() {
+        testsVisible = !testsVisible;
+        int vis = testsVisible ? View.VISIBLE : View.GONE;
+        testSunset.setVisibility(vis);
+        testSunrise.setVisibility(vis);
+        testError.setVisibility(vis);
+        log(testsVisible ? "Тестовые кнопки показаны" : "Тестовые кнопки скрыты");
     }
 
     // ---------- Экспорт и импорт настроек ----------
@@ -368,5 +389,5 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-    }
-                     
+            }
+                
