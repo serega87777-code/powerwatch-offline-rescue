@@ -17,6 +17,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.text.TextUtils;
 import android.util.Base64;
 
@@ -238,6 +240,7 @@ public class SyncEngine {
             failCount++;
             emitStatus("ERROR: " + why);
             emitLog("FAIL " + currentMac + ": " + why);
+            vibrate(150, 2);   // два коротких — сбой, воркер сделает ретрай
             closeGatt();
             handler.postDelayed(this::processNext, 1500);
         });
@@ -251,6 +254,7 @@ public class SyncEngine {
             okCount++;
             emitLog("SYNC OK: " + currentMac);
             emitStatus("Synced " + currentMac);
+            vibrate(300, 0);   // один длинный — успех
             closeGatt();
             handler.postDelayed(this::processNext, 1500);
         });
@@ -382,11 +386,15 @@ public class SyncEngine {
         if (!ok) failCurrent("writeCharacteristic returned false");
     }
 
-    // ---- protocol helpers (unchanged) ----
+    // ---- protocol helpers ----
 
     private static byte[] timePayload() {
         long nowMs = System.currentTimeMillis();
-        long utc = nowMs / 1000L;
+        // Компенсация задержки BLE: пакет идёт до часов сотни миллисекунд,
+        // поэтому отправляем время на полсекунды вперёд, чтобы часы не отставали.
+        // Если часы всё же стабильно отстают на 1 секунду — поменяйте 500 на 900.
+        long adjustedMs = nowMs + 500;
+        long utc = adjustedMs / 1000L;
         int offsetMin = TimeZone.getDefault().getOffset(nowMs) / 60000;
         return new byte[] {
                 (byte)0x84, 0x01, 0x07,
@@ -411,6 +419,28 @@ public class SyncEngine {
             chunks.add(Arrays.copyOfRange(msg, i, Math.min(i + 20, msg.length)));
         }
         return chunks;
+    }
+
+    // ---- vibration ----
+
+    @SuppressWarnings("deprecation")
+    private void vibrate(long ms, int repeat) {
+        // Работает и из фона: вибрация не требует открытого экрана.
+        try {
+            Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            if (repeat <= 0) {
+                v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+                return;
+            }
+            // Двойной «бум-бум» с паузой
+            long[] pattern = new long[1 + repeat * 2];
+            for (int i = 0; i < repeat; i++) {
+                pattern[1 + i * 2] = ms;
+                pattern[2 + i * 2] = 150;
+            }
+            v.vibrate(VibrationEffect.createWaveform(pattern, -1));
+        } catch (Exception ignored) {}
     }
 
     // ---- misc ----
@@ -442,4 +472,3 @@ public class SyncEngine {
         return sb.toString();
     }
             }
-            
