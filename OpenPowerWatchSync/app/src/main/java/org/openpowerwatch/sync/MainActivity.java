@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
         return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
     }
 
-    /** Индикатор автосинка: выполняется / зависло / последний результат. */
+    /** Индикатор автосинка: выполняется / зависло / последний результат (ok / partial / fail). */
     private void refreshAutoStatus() {
         if (autoStatus == null) return;
         int p = palette();
@@ -136,10 +136,22 @@ public class MainActivity extends Activity {
                 autoStatus.setTextColor(C[p][DIM]);
                 autoStatus.setText("Автосинк: ещё не запускался");
             } else {
-                boolean ok = prefs.getBoolean("last_sync_ok", false);
+                String state = prefs.getString("last_sync_state", null);
+                if (state == null) {
+                    // старая запись без состояния — читаем прежний флаг
+                    state = prefs.getBoolean("last_sync_ok", false) ? "ok" : "fail";
+                }
                 String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(t));
-                autoStatus.setTextColor(ok ? C[p][OK] : C[p][ERR]);
-                autoStatus.setText("Автосинк: " + when + " — " + (ok ? "успех" : "ошибка"));
+                if ("ok".equals(state)) {
+                    autoStatus.setTextColor(C[p][OK]);
+                    autoStatus.setText("Автосинк: " + when + " — успех");
+                } else if ("partial".equals(state)) {
+                    autoStatus.setTextColor(C[p][WARN]);
+                    autoStatus.setText("Автосинк: " + when + " — частично (не все часы найдены)");
+                } else {
+                    autoStatus.setTextColor(C[p][ERR]);
+                    autoStatus.setText("Автосинк: " + when + " — ошибка");
+                }
             }
         }
     }
@@ -468,20 +480,4 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasPermissions() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
-                    && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
-        }
-        return Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void requestNeededPermissions() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            requestPermissions(new String[] { Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT }, 42);
-        } else if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION }, 42);
-        }
-    }
-
-    private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-}
+        if (Build.VERSION.SDK_INT >= 3
