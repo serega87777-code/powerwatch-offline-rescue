@@ -116,7 +116,7 @@ public class AutoSyncWorker extends Worker {
     /**
      * Вибрация по типу события (публичный — вызывается и тестовыми кнопками).
      * Восход: один длинный 1200 мс. Закат: пять коротких по 200 мс с паузами 300.
-     * Ошибка: три длинных по 800 мс с паузами 400.
+     * Ошибка: три коротких по 75 мс с паузами 150.
      */
     public static void vibrateByType(Context ctx, String type, boolean ok) {
         Vibrator v;
@@ -129,8 +129,8 @@ public class AutoSyncWorker extends Worker {
         }
         if (v == null || !v.hasVibrator()) return;
 
-        if (!ok) { // ошибка: три длинных
-            long[] timings = {0, 800, 400, 800, 400, 800};
+        if (!ok) { // ошибка: три коротких по 75 мс
+            long[] timings = {0, 75, 150, 75, 150, 75};
             v.vibrate(VibrationEffect.createWaveform(timings, -1));
             return;
         }
@@ -178,5 +178,4 @@ public class AutoSyncWorker extends Worker {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
         WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
     }
-                      }
-        
+}
