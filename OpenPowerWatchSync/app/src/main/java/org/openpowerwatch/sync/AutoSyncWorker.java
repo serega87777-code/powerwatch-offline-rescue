@@ -21,7 +21,10 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -32,6 +35,7 @@ import java.util.concurrent.TimeUnit;
  * Режим: синк на ближайший восход/закат (по SunTimes),
  * плюс страховочный периодический синк раз в 12 часов.
  * После синка — вибрация по типу события (если включена галочкой).
+ * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
  */
 public class AutoSyncWorker extends Worker {
 
@@ -49,18 +53,24 @@ public class AutoSyncWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        Context app = getApplicationContext();
+        setFlag(app, "sync_running", true);
+        setLong(app, "sync_start_time", System.currentTimeMillis());
         Result r;
         try {
             r = syncAll();
         } finally {
+            setFlag(app, "sync_running", false);
             // В любом случае (успех, ошибка, ретрай) — планируем следующий синк
             // на ближайший восход или закат. Цепочка замыкается сама.
-            scheduleNextSunSync(getApplicationContext());
+            scheduleNextSunSync(app);
         }
-        boolean enabled = getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+        setLong(app, "last_sync_time", System.currentTimeMillis());
+        setFlag(app, "last_sync_ok", lastOk);
+        boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
         if (enabled) {
-            vibrateByType(getApplicationContext(), eventKind(), lastOk);
+            vibrateByType(app, eventKind(), lastOk);
         }
         return r;
     }
@@ -111,6 +121,14 @@ public class AutoSyncWorker extends Worker {
         }
         lastOk = anyOk[0];
         return anyOk[0] ? Result.success() : Result.retry();
+    }
+
+    /** Хелперы записи состояния в prefs — читаются приложением для индикатора. */
+    private static void setFlag(Context ctx, String key, boolean v) {
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean(key, v).apply();
+    }
+    private static void setLong(Context ctx, String key, long v) {
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
     /**
@@ -178,4 +196,4 @@ public class AutoSyncWorker extends Worker {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
         WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
     }
-}
+                    }
