@@ -480,4 +480,20 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasPermissions() {
-        if (Build.VERSION.SDK_INT >= 3
+        if (Build.VERSION.SDK_INT >= 31) {
+            return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        }
+        return Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestNeededPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            requestPermissions(new String[] { Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT }, 42);
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION }, 42);
+        }
+    }
+
+    private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
+}
