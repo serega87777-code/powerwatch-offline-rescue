@@ -56,12 +56,14 @@ public class MainActivity extends Activity {
 
     private TextView status;
     private TextView autoStatus;
+    private TextView devicesView;
     private TextView logView;
     private TextView sub;
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
     private SyncEngine engine;
+    private String currentMac;
 
     private Button testSunset;
     private Button testSunrise;
@@ -79,9 +81,18 @@ public class MainActivity extends Activity {
     };
 
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
-        @Override public void onStatus(String s) { setStatus(s); }
+        @Override public void onStatus(String s) {
+            if (s != null && s.startsWith("Connecting to")) {
+                String mac = s.substring("Connecting to".length()).trim();
+                int sp = mac.indexOf(' ');
+                if (sp > 0) mac = mac.substring(0, sp);
+                currentMac = mac;
+            }
+            setStatus(s);
+        }
         @Override public void onLog(String s) { log(s); }
         @Override public void onSyncResult(boolean anyOk) {
+            currentMac = null;
             log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
@@ -114,9 +125,27 @@ public class MainActivity extends Activity {
         return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
     }
 
+    /** Строка со списком сохранённых часов; во время синка отмечает текущее подключение. */
+    private void refreshDevices() {
+        if (devicesView == null) return;
+        Set<String> macs = SyncEngine.savedMacs(this);
+        if (macs.isEmpty()) {
+            devicesView.setText("Часы: список пуст");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("Часы (").append(macs.size()).append("):");
+        boolean busy = engine != null && engine.isBusy();
+        for (String m : macs) {
+            sb.append("\n• ").append(m);
+            if (busy && m.equals(currentMac)) sb.append("  ← подключено сейчас");
+        }
+        devicesView.setText(sb.toString());
+    }
+
     /** Индикатор автосинка: выполняется / зависло / последний результат (ok / partial / fail). */
     private void refreshAutoStatus() {
         if (autoStatus == null) return;
+        refreshDevices();
         int p = palette();
         SharedPreferences prefs = getPrefs();
         long now = System.currentTimeMillis();
@@ -220,6 +249,11 @@ public class MainActivity extends Activity {
             log("Список сохранённых часов очищен");
         });
         root.addView(clearButton);
+
+        devicesView = new TextView(this);
+        devicesView.setTextSize(15);
+        devicesView.setTextColor(dim);
+        root.addView(devicesView);
 
         autoBox = new CheckBox(this);
         autoBox.setText("Автосинк каждые 12 часов");
