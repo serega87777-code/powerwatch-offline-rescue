@@ -13,6 +13,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -41,15 +43,19 @@ public class MainActivity extends Activity {
 
     // ---------- Палитры (день / ночь) ----------
     private static final int[][] C = {
-        { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A }, // светлая
-        { 0xFF0F1115, 0xFF1A2029, 0xFF1F2630, 0xFFE6EDF3, 0xFF8A93A0 }  // тёмная
+        { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A, 0xFF1B7F3B, 0xFFB3261E, 0xFFB26A00 }, // светлая
+        { 0xFF0F1115, 0xFF1A2029, 0xFF1F2630, 0xFFE6EDF3, 0xFF8A93A0, 0xFF4CC38A, 0xFFFF6B64, 0xFFE0A03A }  // тёмная
     };
-    private static final int BG = 0, INPUT = 1, BTN = 2, TEXT = 3, DIM = 4;
+    private static final int BG = 0, INPUT = 1, BTN = 2, TEXT = 3, DIM = 4, OK = 5, ERR = 6, WARN = 7;
 
     private static final int REQ_EXPORT = 101;
     private static final int REQ_IMPORT = 102;
 
+    /** После стольких секунд задача автосинка считается зависшей. */
+    private static final long RUN_STUCK_MS = 210000; // 3,5 мин (внутренний таймаут воркера — 3 мин)
+
     private TextView status;
+    private TextView autoStatus;
     private TextView logView;
     private TextView sub;
     private EditText macInput;
@@ -63,6 +69,14 @@ public class MainActivity extends Activity {
     private Button exportButton;
     private Button importButton;
     private boolean testsVisible = false;
+
+    private final Handler uiTick = new Handler(Looper.getMainLooper());
+    private final Runnable tickRunner = new Runnable() {
+        @Override public void run() {
+            refreshAutoStatus();
+            uiTick.postDelayed(this, 1000);
+        }
+    };
 
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
         @Override public void onStatus(String s) { setStatus(s); }
@@ -85,10 +99,12 @@ public class MainActivity extends Activity {
         if (getPrefs().getBoolean("autosync", false)) {
             AutoSyncWorker.schedule(this, 12);
         }
+        uiTick.post(tickRunner);
     }
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        uiTick.removeCallbacks(tickRunner);
         if (engine != null) engine.setListener(null);
     }
 
@@ -96,6 +112,36 @@ public class MainActivity extends Activity {
     private int palette() {
         int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
+    }
+
+    /** Индикатор автосинка: выполняется / зависло / последний результат. */
+    private void refreshAutoStatus() {
+        if (autoStatus == null) return;
+        int p = palette();
+        SharedPreferences prefs = getPrefs();
+        long now = System.currentTimeMillis();
+        if (prefs.getBoolean("sync_running", false)) {
+            long started = prefs.getLong("sync_start_time", now);
+            long sec = (now - started) / 1000;
+            if (now - started > RUN_STUCK_MS) {
+                autoStatus.setTextColor(C[p][ERR]);
+                autoStatus.setText("Автосинк: похоже, завис (" + sec + " с). Можно нажать «Тест автосинка сейчас» ещё раз.");
+            } else {
+                autoStatus.setTextColor(C[p][WARN]);
+                autoStatus.setText("Автосинк: выполняется… " + sec + " с");
+            }
+        } else {
+            long t = prefs.getLong("last_sync_time", 0);
+            if (t == 0) {
+                autoStatus.setTextColor(C[p][DIM]);
+                autoStatus.setText("Автосинк: ещё не запускался");
+            } else {
+                boolean ok = prefs.getBoolean("last_sync_ok", false);
+                String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(t));
+                autoStatus.setTextColor(ok ? C[p][OK] : C[p][ERR]);
+                autoStatus.setText("Автосинк: " + when + " — " + (ok ? "успех" : "ошибка"));
+            }
+        }
     }
 
     private void buildUi() {
@@ -151,6 +197,7 @@ public class MainActivity extends Activity {
         testAutoButton.setOnClickListener(v -> {
             if (SyncEngine.savedMacs(this).isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
             log("Запуск разовой задачи автосинка...");
+            setStatus("Автосинк поставлен в очередь");
             AutoSyncWorker.runOnceNow(this);
         });
         root.addView(testAutoButton);
@@ -205,6 +252,10 @@ public class MainActivity extends Activity {
         status.setTextColor(text);
         root.addView(status);
 
+        autoStatus = new TextView(this);
+        autoStatus.setTextSize(15);
+        root.addView(autoStatus);
+
         logView = new TextView(this);
         logView.setTextSize(13);
         logView.setTextColor(dim);
@@ -234,6 +285,7 @@ public class MainActivity extends Activity {
             getWindow().setStatusBarColor(bg);
             getWindow().setNavigationBarColor(bg);
         }
+        refreshAutoStatus();
     }
 
     private Button styledButton(String label, int bgColor, int textColor) {
@@ -426,11 +478,4 @@ public class MainActivity extends Activity {
     private void requestNeededPermissions() {
         if (Build.VERSION.SDK_INT >= 31) {
             requestPermissions(new String[] { Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT }, 42);
-        } else if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION }, 42);
-        }
-    }
-
-    private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-    }
-            
+        } else i
