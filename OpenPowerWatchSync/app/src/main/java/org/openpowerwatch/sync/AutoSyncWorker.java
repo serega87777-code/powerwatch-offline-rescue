@@ -130,6 +130,7 @@ public class AutoSyncWorker extends Worker {
                 @Override public void onSyncResult(boolean ok) {
                     anyOk[0] = ok;
                     if (prev != null) prev.onLog("[Auto] finished, ok=" + ok);
+                    engine.setListener(prev); // возвращаем обычный слушатель, чтобы [Auto] не налипал
                     latch.countDown();
                 }
                 @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
@@ -148,7 +149,10 @@ public class AutoSyncWorker extends Worker {
             return Result.retry();
         }
         lastOk = anyOk[0];
-        return anyOk[0] ? Result.success() : Result.retry();
+        // Часть часов нашлась — это нормальный «частичный» результат:
+        // ретрай не нужен, иначе спящие часы гоняют задачу по кругу.
+        if (anyOk[0] || partialSeen[0]) return Result.success();
+        return Result.retry();
     }
 
     /** Хелперы записи состояния в prefs — читаются приложением для индикатора. */
