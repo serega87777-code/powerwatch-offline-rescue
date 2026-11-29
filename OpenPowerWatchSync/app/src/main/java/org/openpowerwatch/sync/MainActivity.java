@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
         engine = SyncEngine.get(this);
         engine.setListener(engineListener);
         buildUi();
+        loadLogHistory();
         requestNeededPermissions();
         setStatus("Готово");
         if (getPrefs().getBoolean("autosync", false)) {
@@ -116,6 +117,15 @@ public class MainActivity extends Activity {
         super.onDestroy();
         uiTick.removeCallbacks(tickRunner);
         if (engine != null) engine.setListener(null);
+    }
+
+    /** Показывает в журнале записи за последние 24 часа из постоянного хранилища. */
+    private void loadLogHistory() {
+        List<String> history = LogStore.last24h(this);
+        if (history.isEmpty()) return;
+        StringBuilder sb = new StringBuilder("— Журнал за последние 24 часа —\n");
+        for (String line : history) sb.append(line).append("\n");
+        logView.append(sb.toString());
     }
 
     /** Текущая палитра: 0 — светлая, 1 — тёмная (по системной теме смартфона). */
@@ -456,6 +466,7 @@ public class MainActivity extends Activity {
     private void setStatus(String s) { runOnUiThread(() -> status.setText("Статус: " + s)); }
 
     private void log(String s) {
+        LogStore.add(this, s);
         String line = String.format(Locale.US, "%tT  %s\n", new Date(), s);
         runOnUiThread(() -> logView.append(line));
     }

@@ -21,7 +21,10 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -34,6 +37,7 @@ import java.util.concurrent.TimeUnit;
  * После синка — вибрация по типу события (если включена галочкой).
  * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
  * Результат различает: успех / частично (не все часы) / ошибка.
+ * Все запуски (в том числе ночные) пишутся в постоянный журнал LogStore.
  */
 public class AutoSyncWorker extends Worker {
 
@@ -52,8 +56,10 @@ public class AutoSyncWorker extends Worker {
     @Override
     public Result doWork() {
         Context app = getApplicationContext();
+        String kind = eventKind();
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
+        LogStore.add(app, "Автосинк (" + kind + "): запуск");
         Result r;
         try {
             r = syncAll();
@@ -69,10 +75,13 @@ public class AutoSyncWorker extends Worker {
         String state = lastOk ? "ok" : (partialSeen[0] ? "partial" : "fail");
         app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .edit().putString("last_sync_state", state).apply();
+        LogStore.add(app, "Автосинк (" + kind + "): результат — "
+                + ("ok".equals(state) ? "успех"
+                   : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
         if (enabled) {
-            vibrateByType(app, eventKind(), lastOk || partialSeen[0]);
+            vibrateByType(app, kind, lastOk || partialSeen[0]);
         }
         return r;
     }
@@ -93,10 +102,17 @@ public class AutoSyncWorker extends Worker {
         partialSeen[0] = false;
         Context app = getApplicationContext();
         BluetoothManager bm = (BluetoothManager) app.getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bm == null || bm.getAdapter() == null || !bm.getAdapter().isEnabled()) return Result.retry();
+        if (bm == null || bm.getAdapter() == null || !bm.getAdapter().isEnabled()) {
+            LogStore.add(app, "Автосинк: Bluetooth выключен или недоступен");
+            return Result.retry();
+        }
 
         Set<String> macs = SyncEngine.savedMacs(app);
-        if (macs.isEmpty()) return Result.failure();
+        if (macs.isEmpty()) {
+            LogStore.add(app, "Автосинк: список часов пуст, синк пропущен");
+            return Result.failure();
+        }
+        LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
 
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] anyOk = {false};
@@ -123,7 +139,10 @@ public class AutoSyncWorker extends Worker {
             engine.startQueue(true);
         });
         try {
-            if (!latch.await(3, TimeUnit.MINUTES)) return Result.retry();
+            if (!latch.await(3, TimeUnit.MINUTES)) {
+                LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
+                return Result.retry();
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Result.retry();
@@ -173,7 +192,10 @@ public class AutoSyncWorker extends Worker {
     public static void scheduleNextSunSync(Context context) {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
-        if (next == -1) return;
+        if (next == -1) {
+            LogStore.add(context, "Автосинк: не удалось рассчитать восход/закат");
+            return;
+        }
         // Определяем, восход это или закат: событие до полудня — восход, после — закат.
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
@@ -185,6 +207,8 @@ public class AutoSyncWorker extends Worker {
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                 .build();
         WorkManager.getInstance(context).enqueueUniqueWork(SUN_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
+        String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(next));
+        LogStore.add(context, "Следующий автосинк: " + type + " в " + when);
     }
 
     /** Страховка: периодический синк + ближайший солнечный. */
@@ -194,9 +218,11 @@ public class AutoSyncWorker extends Worker {
                 .build();
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request);
         scheduleNextSunSync(context);
+        LogStore.add(context, "Автосинк включён: каждые " + intervalHours + " ч + по восходу/закату");
     }
 
     public static void runOnceNow(Context context) {
+        LogStore.add(context, "Запуск разового автосинка (кнопка)");
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class).build();
         WorkManager.getInstance(context).enqueue(request);
     }
@@ -204,5 +230,6 @@ public class AutoSyncWorker extends Worker {
     public static void cancel(Context context) {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
         WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
+        LogStore.add(context, "Автосинк выключен");
     }
-            }
+}

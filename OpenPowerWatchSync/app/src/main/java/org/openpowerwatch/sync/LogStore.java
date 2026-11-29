@@ -1,0 +1,60 @@
+package org.openpowerwatch.sync;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/** Постоянный журнал: записи с меткой времени живут 24 часа и затем удаляются. */
+public final class LogStore {
+    private static final long RETENTION_MS = 24L * 60 * 60 * 1000;
+
+    private LogStore() {}
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("log", Context.MODE_PRIVATE);
+    }
+
+    /** Добавляет запись в журнал и чистит записи старше 24 часов. */
+    public static void add(Context c, String message) {
+        try {
+            JSONArray arr = new JSONArray(prefs(c).getString("entries", "[]"));
+            long now = System.currentTimeMillis();
+            JSONObject e = new JSONObject();
+            e.put("t", now);
+            e.put("m", message == null ? "" : message);
+            arr.put(e);
+            JSONArray fresh = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && now - o.optLong("t", 0) <= RETENTION_MS) fresh.put(o);
+            }
+            prefs(c).edit().putString("entries", fresh.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    /** Возвращает записи за последние 24 часа в порядке добавления. */
+    public static List<String> last24h(Context c) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs(c).getString("entries", "[]"));
+            long now = System.currentTimeMillis();
+            SimpleDateFormat fmt = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                long t = o.optLong("t", 0);
+                if (now - t > RETENTION_MS) continue;
+                out.add(fmt.format(new Date(t)) + "  " + o.optString("m", ""));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+}
