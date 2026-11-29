@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
     private Button testSunset;
     private Button testSunrise;
     private Button testError;
+    private Button exportButton;
+    private Button importButton;
     private boolean testsVisible = false;
 
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
@@ -94,7 +96,7 @@ public class MainActivity extends Activity {
 
         sub = new TextView(this);
         sub.setText("Офлайн-синхронизация времени по BLE. Без облака и файлов производителя.");
-        // Секретный переключатель: долгое нажатие показывает/прячет тестовые кнопки
+        // Секретный переключатель: долгое нажатие показывает/прячет дополнительные кнопки
         sub.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(sub);
 
@@ -164,14 +166,16 @@ public class MainActivity extends Activity {
         });
         root.addView(buzzBox);
 
-        Button exportButton = new Button(this);
+        exportButton = new Button(this);
         exportButton.setText("Экспорт настроек (бэкап)");
         exportButton.setOnClickListener(v -> exportSettings());
+        exportButton.setVisibility(View.GONE);
         root.addView(exportButton);
 
-        Button importButton = new Button(this);
+        importButton = new Button(this);
         importButton.setText("Импорт настроек (восстановить)");
         importButton.setOnClickListener(v -> importSettings());
+        importButton.setVisibility(View.GONE);
         root.addView(importButton);
 
         status = new TextView(this);
@@ -211,7 +215,11 @@ public class MainActivity extends Activity {
         testSunset.setVisibility(vis);
         testSunrise.setVisibility(vis);
         testError.setVisibility(vis);
-        log(testsVisible ? "Тестовые кнопки показаны" : "Тестовые кнопки скрыты");
+        exportButton.setVisibility(vis);
+        importButton.setVisibility(vis);
+        log(testsVisible
+                ? "Доп. кнопки показаны (тесты + бэкап)"
+                : "Доп. кнопки скрыты (тесты + бэкап)");
     }
 
     // ---------- Экспорт и импорт настроек ----------
@@ -390,4 +398,4 @@ public class MainActivity extends Activity {
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
             }
-                
+            
