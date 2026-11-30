@@ -58,10 +58,6 @@ public class SyncEngine {
     private static final UUID CLASSIC_WRITE_UUID = UUID.fromString("00002760-08c2-11e1-9073-0e8ac72e0011");
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
-    // Стандартный Battery Service: если прошивка часов его отдаёт, читаем заряд в процентах.
-    private static final UUID BATTERY_SERVICE_UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
-    private static final UUID BATTERY_LEVEL_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
-
     private static final byte[] HEADER = new byte[] {
             0x14, 0x00, 0x01, 0x00, 0x00, 0x64, 0x00, 0x00,
             0x00, (byte) 0xCA, (byte) 0xC6, (byte) 0x88, (byte) 0x99, 0x00, 0x00, 0x00,
@@ -98,11 +94,6 @@ public class SyncEngine {
     private Runnable watchdog = null;
     private boolean scanning = false;
     private int serviceRetries = 0;
-
-    // Чтение батареи: одна попытка на соединение, таймаут 5 с, на ошибку синк не влияет.
-    private boolean batteryAttempted = false;
-    private boolean batteryDone = false;
-    private Runnable batteryTimeout = null;
 
     private SyncEngine(Context c) { this.context = c; }
 
@@ -210,8 +201,6 @@ public class SyncEngine {
         macDone = false;
         currentMac = mac;
         serviceRetries = 0;
-        batteryAttempted = false;
-        batteryDone = false;
         closeGatt();
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
@@ -248,7 +237,6 @@ public class SyncEngine {
             if (macDone) return;
             macDone = true;
             cancelWatchdog();
-            cancelBatteryTimeout();
             failCount++;
             emitStatus("ERROR: " + why);
             emitLog("FAIL " + currentMac + ": " + why);
@@ -263,7 +251,6 @@ public class SyncEngine {
             if (macDone) return;
             macDone = true;
             cancelWatchdog();
-            cancelBatteryTimeout();
             okCount++;
             emitLog("SYNC OK: " + currentMac);
             emitStatus("Synced " + currentMac);
@@ -301,10 +288,6 @@ public class SyncEngine {
 
     private void cancelWatchdog() {
         if (watchdog != null) { handler.removeCallbacks(watchdog); watchdog = null; }
-    }
-
-    private void cancelBatteryTimeout() {
-        if (batteryTimeout != null) { handler.removeCallbacks(batteryTimeout); batteryTimeout = null; }
     }
 
     @SuppressLint("MissingPermission")
@@ -378,27 +361,6 @@ public class SyncEngine {
                 drainNext();
             });
         }
-
-        @Override public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
-            handler.post(() -> {
-                if (batteryDone) return;
-                batteryDone = true;
-                cancelBatteryTimeout();
-                if (status == BluetoothGatt.GATT_SUCCESS && BATTERY_LEVEL_UUID.equals(c.getUuid())) {
-                    byte[] v = c.getValue();
-                    if (v != null && v.length > 0) {
-                        int pct = v[0] & 0xff;
-                        emitLog("Battery: " + currentMac + " — " + pct + "%");
-                        emitStatus("Заряд " + currentMac + ": " + pct + "%");
-                    } else {
-                        emitLog("Battery: пустой ответ");
-                    }
-                } else {
-                    emitLog("Battery: чтение не удалось, status=" + status);
-                }
-                completeCurrent();
-            });
-        }
     };
 
     // ---- write sequence (unchanged protocol) ----
@@ -421,15 +383,7 @@ public class SyncEngine {
         if (writeInProgress || gatt == null || writeChar == null) return;
         if (pendingChunks.isEmpty()) {
             byte[] next = pendingWrites.poll();
-            if (next == null) {
-                // Все записи ушли: пробуем один раз прочитать заряд, потом завершаем.
-                if (!batteryAttempted) {
-                    batteryAttempted = true;
-                    if (readBattery()) return; // ждём onCharacteristicRead или таймаут
-                }
-                completeCurrent();
-                return;
-            }
+            if (next == null) { completeCurrent(); return; }
             pendingChunks.addAll(chunk20(next));
         }
         byte[] chunk = pendingChunks.remove(0);
@@ -439,39 +393,6 @@ public class SyncEngine {
         writeInProgress = true;
         boolean ok = gatt.writeCharacteristic(writeChar);
         if (!ok) failCurrent("writeCharacteristic returned false");
-    }
-
-    // ---- battery read (standard Battery Service, best-effort) ----
-
-    /**
-     * Одна попытка чтения уровня батареи после успешных записей.
-     * Возвращает true, если чтение запущено и результат придёт в
-     * onCharacteristicRead или сработает 5-секундный таймаут.
-     * Любая неудача — просто строка в журнал, синк уже выполнен.
-     */
-    @SuppressLint("MissingPermission")
-    private boolean readBattery() {
-        if (gatt == null) { emitLog("Battery: сервис недоступен"); return false; }
-        try {
-            BluetoothGattService svc = gatt.getService(BATTERY_SERVICE_UUID);
-            if (svc == null) { emitLog("Battery: сервис недоступен"); return false; }
-            BluetoothGattCharacteristic ch = svc.getCharacteristic(BATTERY_LEVEL_UUID);
-            if (ch == null) { emitLog("Battery: характеристика уровня не найдена"); return false; }
-            batteryDone = false;
-            boolean ok = gatt.readCharacteristic(ch);
-            if (!ok) { emitLog("Battery: чтение не началось"); return false; }
-            batteryTimeout = () -> {
-                if (batteryDone) return;
-                batteryDone = true;
-                emitLog("Battery: таймаут чтения");
-                completeCurrent();
-            };
-            handler.postDelayed(batteryTimeout, 5000);
-            return true;
-        } catch (Exception e) {
-            emitLog("Battery: ошибка " + e.getMessage());
-            return false;
-        }
     }
 
     // ---- protocol helpers ----
