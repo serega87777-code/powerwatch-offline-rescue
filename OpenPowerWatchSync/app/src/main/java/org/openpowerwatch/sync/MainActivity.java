@@ -4,6 +4,9 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothDevice;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -126,6 +129,19 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder("— Журнал за последние 24 часа —\n");
         for (String line : history) sb.append(line).append("\n");
         logView.append(sb.toString());
+    }
+
+    /** Копирует полный журнал за 24 часа в буфер обмена одной кнопкой. */
+    private void copyLog() {
+        List<String> lines = LogStore.last24h(this);
+        if (lines.isEmpty()) { fail("Журнал пуст — копировать нечего"); return; }
+        StringBuilder sb = new StringBuilder("Журнал Open PW Sync (последние 24 ч):\n");
+        for (String l : lines) sb.append(l).append("\n");
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) { fail("Буфер обмена недоступен"); return; }
+        cm.setPrimaryClip(ClipData.newPlainText("OpenPWSync log", sb.toString()));
+        setStatus("Журнал скопирован (" + lines.size() + " записей)");
+        log("Журнал скопирован в буфер обмена (" + lines.size() + " записей)");
     }
 
     /** Текущая палитра: 0 — светлая, 1 — тёмная (по системной теме смартфона). */
@@ -298,6 +314,11 @@ public class MainActivity extends Activity {
         autoStatus = new TextView(this);
         autoStatus.setTextSize(15);
         root.addView(autoStatus);
+
+        Button copyLogButton = styledButton("Скопировать журнал", btn, text);
+        copyLogButton.setTextSize(13);
+        copyLogButton.setOnClickListener(v -> copyLog());
+        root.addView(copyLogButton);
 
         logView = new TextView(this);
         logView.setTextSize(13);
