@@ -264,17 +264,26 @@ public class SyncEngine {
      * Итог всей очереди. Успех (allOk) — только если синхронизировались ВСЕ
      * часы: okCount > 0 и ни одной ошибки. Частичный результат считается неудачей,
      * чтобы воркер сделал ретрай и вибрация сыграла «бум-бум».
+     *
+     * Патч 30.11: статус уходит слушателю раньше результата. Раньше emitStatus
+     * постился в очередь, а onSyncResult звался сразу — воркер просыпался до
+     * статуса PARTIAL и записывал «частично» как «ошибку». Теперь onSyncResult
+     * тоже постится в очередь после emitStatus, порядок гарантирован.
      */
     private void finishQueue() {
-        busy = false;
-        boolean allOk = okCount > 0 && failCount == 0;
-        String status;
-        if (okCount == 0) status = "ERROR: no watch synced (" + failCount + " fail)";
-        else if (failCount > 0) status = "PARTIAL: " + okCount + " ok, " + failCount + " fail";
-        else status = "Sync OK (" + okCount + " ok, 0 fail)";
-        emitStatus(status);
-        Listener l = listener;
-        if (l != null) l.onSyncResult(allOk);
+        handler.post(() -> {
+            busy = false;
+            boolean allOk = okCount > 0 && failCount == 0;
+            String status;
+            if (okCount == 0) status = "ERROR: no watch synced (" + failCount + " fail)";
+            else if (failCount > 0) status = "PARTIAL: " + okCount + " ok, " + failCount + " fail";
+            else status = "Sync OK (" + okCount + " ok, 0 fail)";
+            emitStatus(status);
+            handler.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onSyncResult(allOk);
+            });
+        });
     }
 
     private void cancelWatchdog() {
@@ -471,4 +480,4 @@ public class SyncEngine {
         }
         return sb.toString();
     }
-  }
+}

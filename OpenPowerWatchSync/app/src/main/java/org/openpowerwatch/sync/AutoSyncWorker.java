@@ -38,6 +38,14 @@ import java.util.concurrent.TimeUnit;
  * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
  * Результат различает: успех / частично (не все часы) / ошибка.
  * Все запуски (в том числе ночные) пишутся в постоянный журнал LogStore.
+ *
+ * Патчи 30.11:
+ *  - если приложение закрыто, логи движка пишутся в LogStore самим воркером
+ *    (раньше они пересылались только слушателю экрана и терялись в фоне);
+ *  - авто-слушатель не налипает: налипший авто-слушатель разматывается,
+ *    слушатель восстанавливается и после таймаута, а не только по результату;
+ *  - «движок занят» пишется в журнал явно, вместо молчаливого пропуска;
+ *  - runOnceNow подставляет корректный тип события (восход/закат).
  */
 public class AutoSyncWorker extends Worker {
 
@@ -89,6 +97,40 @@ public class AutoSyncWorker extends Worker {
     /** Метка «был частичный результат» из последнего статуса движка. */
     private final boolean[] partialSeen = {false};
 
+    /** Слушатель движка для авто-режима. Знает своего prev — так проще распутывать налипание. */
+    private class AutoListener implements SyncEngine.Listener {
+        final SyncEngine.Listener prev;
+        AutoListener(SyncEngine.Listener prev) { this.prev = prev; }
+
+        @Override public void onStatus(String s) {
+            if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
+            if (prev != null) {
+                // статус уходит на экран без префикса: MainActivity парсит «Connecting to ...»
+                prev.onStatus(s);
+            } else {
+                LogStore.add(getApplicationContext(), "[Auto] " + s);
+            }
+        }
+        @Override public void onLog(String s) {
+            String tagged = "[Auto] " + s;
+            if (prev != null) prev.onLog(tagged);
+            else LogStore.add(getApplicationContext(), tagged);
+        }
+        @Override public void onSyncResult(boolean ok) {
+            anyOk[0] = ok;
+            String tail = "[Auto] finished, ok=" + ok;
+            if (prev != null) prev.onLog(tail);
+            else LogStore.add(getApplicationContext(), tail);
+            SyncEngine engine = SyncEngine.get(getApplicationContext());
+            if (engine.getListener() == this) engine.setListener(prev);
+            latch.countDown();
+        }
+        @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
+    }
+
+    private final CountDownLatch[] latchHolder = {null};
+    private CountDownLatch latch() { return latchHolder[0]; }
+
     /** Какое событие мы отрабатываем: берём метку из данных задачи, при отсутствии — грубая оценка по времени суток. */
     private String eventKind() {
         String t = getInputData().getString(KEY_TYPE);
@@ -115,32 +157,40 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
 
         final CountDownLatch latch = new CountDownLatch(1);
+        latchHolder[0] = latch;
         final boolean[] anyOk = {false};
         Handler main = new Handler(Looper.getMainLooper());
+        final SyncEngine[] engRef = {null};
+        final AutoListener[] autoRef = {null};
         main.post(() -> {
             final SyncEngine engine = SyncEngine.get(app);
-            if (engine.isBusy()) { latch.countDown(); return; }
-            final SyncEngine.Listener prev = engine.getListener();
-            engine.setListener(new SyncEngine.Listener() {
-                @Override public void onStatus(String s) {
-                    if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
-                    if (prev != null) prev.onStatus("[Auto] " + s);
-                }
-                @Override public void onLog(String s) { if (prev != null) prev.onLog("[Auto] " + s); }
-                @Override public void onSyncResult(boolean ok) {
-                    anyOk[0] = ok;
-                    if (prev != null) prev.onLog("[Auto] finished, ok=" + ok);
-                    engine.setListener(prev); // возвращаем обычный слушатель, чтобы [Auto] не налипал
-                    latch.countDown();
-                }
-                @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
-            });
+            engRef[0] = engine;
+            if (engine.isBusy()) {
+                LogStore.add(app, "Автосинк: движок занят другим прогоном, попытка пропущена");
+                latch.countDown();
+                return;
+            }
+            SyncEngine.Listener prev = engine.getListener();
+            if (prev instanceof AutoListener) {
+                // Налипший авто-слушатель от прошлого прогона: разматываем, не заворачиваем.
+                prev = ((AutoListener) prev).prev;
+            }
+            AutoListener auto = new AutoListener(prev);
+            autoRef[0] = auto;
+            engine.setListener(auto);
             engine.clearQueue();
             for (String m : macs) engine.queueMac(m);
             engine.startQueue(true);
         });
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
+                // Восстанавливаем слушатель и при таймауте — иначе [Auto] налипнет на следующий прогон.
+                main.post(() -> {
+                    SyncEngine engine = engRef[0] != null ? engRef[0] : SyncEngine.get(app);
+                    if (autoRef[0] != null && engine.getListener() == autoRef[0]) {
+                        engine.setListener(autoRef[0].prev);
+                    }
+                });
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
                 return Result.retry();
             }
@@ -225,9 +275,19 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(context, "Автосинк включён: каждые " + intervalHours + " ч + по восходу/закату");
     }
 
+    /** Разовый запуск по кнопке: тип события берём как у ближайшего восхода/заката. */
     public static void runOnceNow(Context context) {
-        LogStore.add(context, "Запуск разового автосинка (кнопка)");
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class).build();
+        String type = "sunset";
+        long next = SunTimes.nextEvent(System.currentTimeMillis());
+        if (next != -1) {
+            Calendar cal = Calendar.getInstance();
+            cal.setTimeInMillis(next);
+            type = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
+        }
+        Data data = new Data.Builder().putString(KEY_TYPE, type).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
+                .setInputData(data)
+                .build();
         WorkManager.getInstance(context).enqueue(request);
     }
 
