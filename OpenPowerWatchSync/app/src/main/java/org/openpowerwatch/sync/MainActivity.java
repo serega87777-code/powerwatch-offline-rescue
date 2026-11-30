@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private Button testError;
     private Button exportButton;
     private Button importButton;
+    private Button copyLogButton;
     private boolean testsVisible = false;
 
     private final Handler uiTick = new Handler(Looper.getMainLooper());
@@ -306,6 +307,12 @@ public class MainActivity extends Activity {
         importButton.setVisibility(View.GONE);
         root.addView(importButton);
 
+        copyLogButton = styledButton("Скопировать журнал", btn, text);
+        copyLogButton.setTextSize(13);
+        copyLogButton.setOnClickListener(v -> copyLog());
+        copyLogButton.setVisibility(View.GONE);
+        root.addView(copyLogButton);
+
         status = new TextView(this);
         status.setTextSize(18);
         status.setTextColor(text);
@@ -314,11 +321,6 @@ public class MainActivity extends Activity {
         autoStatus = new TextView(this);
         autoStatus.setTextSize(15);
         root.addView(autoStatus);
-
-        Button copyLogButton = styledButton("Скопировать журнал", btn, text);
-        copyLogButton.setTextSize(13);
-        copyLogButton.setOnClickListener(v -> copyLog());
-        root.addView(copyLogButton);
 
         logView = new TextView(this);
         logView.setTextSize(13);
@@ -368,9 +370,10 @@ public class MainActivity extends Activity {
         testError.setVisibility(vis);
         exportButton.setVisibility(vis);
         importButton.setVisibility(vis);
+        copyLogButton.setVisibility(vis);
         log(testsVisible
-                ? "Доп. кнопки показаны (тесты + бэкап)"
-                : "Доп. кнопки скрыты (тесты + бэкап)");
+                ? "Доп. кнопки показаны (тесты + бэкап + журнал)"
+                : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
     }
 
     // ---------- Экспорт и импорт настроек ----------
