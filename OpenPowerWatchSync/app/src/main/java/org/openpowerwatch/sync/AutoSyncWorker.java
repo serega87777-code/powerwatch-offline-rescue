@@ -235,30 +235,14 @@ public class AutoSyncWorker extends Worker {
 
     /**
      * Вибрация по типу события (публичный — вызывается и тестовыми кнопками).
-     * Восход: один длинный 1200 мс. Закат: пять коротких по 200 мс с паузами 300.
-     * Ошибка: три коротких по 75 мс с паузами 150.
+     * Успех (восход и закат): «длинная — три коротких — длинная» (Vibro).
+     * Ошибка: три коротких по 75 мс.
      */
     public static void vibrateByType(Context ctx, String type, boolean ok) {
-        Vibrator v;
-        if (Build.VERSION.SDK_INT >= 31) {
-            VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            if (vm == null) return;
-            v = vm.getDefaultVibrator();
+        if (!ok) {
+            Vibro.errorPattern(ctx);
         } else {
-            v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-        }
-        if (v == null || !v.hasVibrator()) return;
-
-        if (!ok) { // ошибка: три коротких по 75 мс
-            long[] timings = {0, 75, 150, 75, 150, 75};
-            v.vibrate(VibrationEffect.createWaveform(timings, -1));
-            return;
-        }
-        if ("sunrise".equals(type)) { // восход: один длинный
-            v.vibrate(VibrationEffect.createOneShot(1200, VibrationEffect.DEFAULT_AMPLITUDE));
-        } else { // закат и тест: пять коротких
-            long[] timings = {0, 200, 300, 200, 300, 200, 300, 200, 300, 200};
-            v.vibrate(VibrationEffect.createWaveform(timings, -1));
+            Vibro.syncPattern(ctx);
         }
     }
 
@@ -318,5 +302,4 @@ public class AutoSyncWorker extends Worker {
         WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-    }
-        
+}

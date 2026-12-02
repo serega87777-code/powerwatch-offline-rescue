@@ -330,13 +330,13 @@ public class MainActivity extends Activity {
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        testSunset = styledButton("ТЕСТ ЗАКАТА (5 коротких)", btn, text);
-        testSunset.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", true));
+        testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
+        testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
         testSunset.setVisibility(View.GONE);
         root.addView(testSunset);
 
-        testSunrise = styledButton("ТЕСТ ВОСХОДА (1 длинный)", btn, text);
-        testSunrise.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunrise", true));
+        testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
+        testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
         testSunrise.setVisibility(View.GONE);
         root.addView(testSunrise);
 
