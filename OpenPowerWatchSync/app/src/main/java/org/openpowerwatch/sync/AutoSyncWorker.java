@@ -33,7 +33,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * Background auto-sync.
  * Режим: синк на ближайший восход/закат (по SunTimes),
- * плюс страховочный периодический синк раз в 12 часов.
+ * плюс два фиксированных страховочных прогона ежедневно в 01:00 и 06:00
+ * (вместо прежнего дрейфующего 12-часового интервала; интервал отсчитывался
+ * от момента включения и со временем уплывал на ночь).
  * После синка — вибрация по типу события (если включена галочкой).
  * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
  * Результат различает: успех / частично (не все часы) / ошибка.
@@ -43,6 +45,9 @@ public class AutoSyncWorker extends Worker {
 
     private static final String WORK_NAME = "powerwatch-autosync";
     private static final String SUN_WORK_NAME = "powerwatch-sunsync";
+    /** Фиксированные страховочные прогоны: 01:00 и 06:00 ежедневно. */
+    private static final String NIGHT_WORK_NAME = "powerwatch-backup-0100";
+    private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
     private static final String KEY_TYPE = "type";
 
     /** Флаг успеха последнего синка (для вибрации). */
@@ -83,7 +88,9 @@ public class AutoSyncWorker extends Worker {
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
-        if (enabled) {
+        // Страховочные прогоны (01:00 и 06:00) всегда тихие: владелец спит,
+        // журнал всё запишет, при ошибке бэкофф дожмёт сам.
+        if (enabled && !kind.startsWith("страховка")) {
             vibrateByType(app, kind, lastOk || partialSeen[0]);
         }
         return r;
@@ -278,14 +285,43 @@ public class AutoSyncWorker extends Worker {
         return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
     }
 
-    /** Страховка: периодический синк + ближайший солнечный. */
+    /**
+     * Страховка: два фиксированных ежедневных прогона (01:00 и 06:00) + ближайший солнечный.
+     * Параметр intervalHours больше не используется — оставлен, чтобы не менять вызов в MainActivity.
+     */
     public static void schedule(Context context, long intervalHours) {
-        PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(AutoSyncWorker.class, intervalHours, TimeUnit.HOURS)
+        WorkManager wm = WorkManager.getInstance(context);
+        // Гасим прежнюю дрейфующую 12-часовую страховку, если была включена.
+        wm.cancelUniqueWork(WORK_NAME);
+        scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
+        scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
+        scheduleNextSunSync(context);
+        LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату");
+    }
+
+    /** Один фиксированный ежедневный прогон: период 24 ч, якорь — заданный час (местное время). */
+    private static void scheduleFixedBackup(Context context, String workName, int hour) {
+        String label = (hour < 10 ? "0" : "") + hour + ":00";
+        Data data = new Data.Builder().putString(KEY_TYPE, "страховка " + label).build();
+        PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(AutoSyncWorker.class, 24, TimeUnit.HOURS)
+                .setInitialDelay(delayUntilNextHour(hour), TimeUnit.MILLISECONDS)
+                .setInputData(data)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                 .build();
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request);
-        scheduleNextSunSync(context);
-        LogStore.add(context, "Автосинк включён: каждые " + intervalHours + " ч + по восходу/закату");
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                workName, ExistingPeriodicWorkPolicy.REPLACE, request);
+    }
+
+    /** Миллис до ближайшего наступления заданного часа (по местному времени телефона). */
+    private static long delayUntilNextHour(int hour) {
+        Calendar now = Calendar.getInstance();
+        Calendar target = (Calendar) now.clone();
+        target.set(Calendar.HOUR_OF_DAY, hour);
+        target.set(Calendar.MINUTE, 0);
+        target.set(Calendar.SECOND, 0);
+        target.set(Calendar.MILLISECOND, 0);
+        if (!target.after(now)) target.add(Calendar.DAY_OF_YEAR, 1);
+        return target.getTimeInMillis() - now.getTimeInMillis();
     }
 
     public static void runOnceNow(Context context) {
@@ -298,8 +334,11 @@ public class AutoSyncWorker extends Worker {
     }
 
     public static void cancel(Context context) {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
-        WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
+        WorkManager wm = WorkManager.getInstance(context);
+        wm.cancelUniqueWork(WORK_NAME);
+        wm.cancelUniqueWork(NIGHT_WORK_NAME);
+        wm.cancelUniqueWork(MORNING_WORK_NAME);
+        wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
 }
