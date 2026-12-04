@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -40,7 +41,7 @@ public final class LogStore {
         } catch (Exception ignored) {}
     }
 
-    /** Возвращает записи за последние 24 часа в порядке добавления. */
+    /** Возвращает записи за последние 24 часа, свежие сверху. */
     public static List<String> last24h(Context c) {
         List<String> out = new ArrayList<>();
         try {
@@ -55,6 +56,7 @@ public final class LogStore {
                 out.add(fmt.format(new Date(t)) + "  " + o.optString("m", ""));
             }
         } catch (Exception ignored) {}
+        Collections.reverse(out);
         return out;
     }
 }
