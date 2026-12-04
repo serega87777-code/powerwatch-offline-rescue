@@ -65,6 +65,19 @@ public class AutoSyncWorker extends Worker {
     public Result doWork() {
         Context app = getApplicationContext();
         String kind = eventKind();
+        // Режим «вибро-отметка»: по восходу/закату только вибрируем,
+        // часы не трогаем. Синк остаётся на страховках 01:00/06:00
+        // и на разовой кнопке. Решение владельца 04-12.
+        if (kind.startsWith("sunvibe")) {
+            LogStore.add(app, "Вибро-отметка ("
+                    + (kind.endsWith("sunrise") ? "восход" : "закат")
+                    + "): вибрация без синка");
+            boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getBoolean("vibrate_on_sync", true);
+            if (vibeOn) vibrateByType(app, kind, true);
+            scheduleNextSunSync(app);
+            return Result.success();
+        }
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
@@ -264,7 +277,7 @@ public class AutoSyncWorker extends Worker {
         // Определяем, восход это или закат: событие до полудня — восход, после — закат.
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
-        String type = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
+        String type = "sunvibe " + (cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset");
         Data data = new Data.Builder().putString(KEY_TYPE, type).build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInitialDelay(next - now, TimeUnit.MILLISECONDS)
@@ -273,7 +286,8 @@ public class AutoSyncWorker extends Worker {
                 .build();
         WorkManager.getInstance(context).enqueueUniqueWork(SUN_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
         String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(next));
-        LogStore.add(context, "Следующий автосинк: " + type + " в " + when);
+        LogStore.add(context, "Следующая вибро-отметка: "
+                + (type.endsWith("sunrise") ? "восход" : "закат") + " в " + when);
     }
 
     /** Тип ближайшего солнечного события — для разового запуска по кнопке. */
@@ -341,4 +355,4 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-}
+            }
