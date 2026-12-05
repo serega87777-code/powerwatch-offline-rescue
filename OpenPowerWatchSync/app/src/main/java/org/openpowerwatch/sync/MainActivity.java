@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private Button exportButton;
     private Button importButton;
     private Button copyLogButton;
+    private Button testBgVibe;
     private boolean testsVisible = false;
 
     private final Handler uiTick = new Handler(Looper.getMainLooper());
@@ -405,6 +406,15 @@ public class MainActivity extends Activity {
         testError.setVisibility(View.GONE);
         root.addView(testError);
 
+        // Тест фонового пути вибрации: та же задача воркера, но через 60 секунд
+        testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
+        testBgVibe.setOnClickListener(v -> {
+            Vibro.syncPattern(this);              // контрольная вибрация сразу
+            AutoSyncWorker.testBackgroundVibe(this); // и фоновая — через минуту
+        });
+        testBgVibe.setVisibility(View.GONE);
+        root.addView(testBgVibe);
+
         setContentView(root);
 
         if (Build.VERSION.SDK_INT >= 21) {
@@ -443,6 +453,7 @@ public class MainActivity extends Activity {
         exportButton.setVisibility(vis);
         importButton.setVisibility(vis);
         copyLogButton.setVisibility(vis);
+        testBgVibe.setVisibility(vis);
         log(testsVisible
                 ? "Доп. кнопки показаны (тесты + бэкап + журнал)"
                 : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
