@@ -359,6 +359,18 @@ public class MainActivity extends Activity {
         b.setText(label);
         b.setTextColor(textColor);
         b.setBackgroundTintList(ColorStateList.valueOf(bgColor));
+        b.setAllCaps(false);
+        // Снимаем встроенные минимумы Material-кнопки — размер задаёт паддинг
+        b.setMinHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumHeight(0);
+        b.setMinimumWidth(0);
+        int vpad = dp(7), hpad = dp(12);
+        b.setPadding(hpad, vpad, hpad, vpad);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        b.setLayoutParams(lp);
         return b;
     }
 
