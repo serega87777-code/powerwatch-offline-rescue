@@ -1,14 +1,13 @@
 package org.openpowerwatch.sync;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
-import android.os.VibratorManager;
 
 import androidx.annotation.NonNull;
 import androidx.work.BackoffPolicy;
@@ -32,28 +31,29 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Background auto-sync.
- * Режим: синк на ближайший восход/закат (по SunTimes),
- * плюс два фиксированных страховочных прогона ежедневно в 01:00 и 06:00.
- * После синка — вибрация по типу события (если включена галочкой).
- * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
- * Результат различает: успех / частично (не все часы) / ошибка.
- * Все запуски (в том числе ночные) пишутся в постоянный журнал LogStore.
+ * Режим: синк на страховки 01:00 и 06:00; по восходу/закату — только вибро-отметка.
+ * Вибрация теперь идёт через системное уведомление: канал с нашим паттерном,
+ * проигрывает её сама система Android — фоновые ограничения прошивки её не глушат.
+ * Если уведомления запрещены — честный откат на прямой вибромотор.
  */
 public class AutoSyncWorker extends Worker {
 
     private static final String WORK_NAME = "powerwatch-autosync";
     private static final String SUN_WORK_NAME = "powerwatch-sunsync";
-    /** Фиксированные страховочные прогоны: 01:00 и 06:00 ежедневно. */
     private static final String NIGHT_WORK_NAME = "powerwatch-backup-0100";
     private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
-    /** Отдельная задача фонового теста вибрации — якорь восхода/заката не трогает. */
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
     private static final String KEY_TYPE = "type";
 
-    /** Флаг успеха последнего синка (для вибрации). */
-    private boolean lastOk;
+    /** Каналы отметок: отдельные для успеха и ошибки — у каждого свой паттерн. */
+    private static final String CH_OK = "vibe_mark_ok";
+    private static final String CH_ERR = "vibe_mark_err";
+    /** Успех: Д-К-К-К-Д (длинный, три коротких, длинный). */
+    private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
+    /** Ошибка: три коротких. */
+    private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
-    /** Метка «был частичный результат» из последнего статуса движка. */
+    private boolean lastOk;
     private final boolean[] partialSeen = {false};
 
     public AutoSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
@@ -65,16 +65,17 @@ public class AutoSyncWorker extends Worker {
     public Result doWork() {
         Context app = getApplicationContext();
         String kind = eventKind();
-        // Режим «вибро-отметка»: по восходу/закату только вибрируем,
-        // часы не трогаем. Синк остаётся на страховках 01:00/06:00
-        // и на разовой кнопке. Решение владельца 04-12.
+        // Вибро-отметка: по восходу/закату только вибрируем, часы не трогаем.
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
-            LogStore.add(app, "Вибро-отметка (" + label + "): вибрация без синка");
             boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getBoolean("vibrate_on_sync", true);
-            if (vibeOn) vibrateByType(app, kind, true);
+            if (vibeOn) {
+                notifyMark(app, label, true);
+            } else {
+                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
+            }
             scheduleNextSunSync(app);
             return Result.success();
         }
@@ -86,30 +87,26 @@ public class AutoSyncWorker extends Worker {
             r = syncAll();
         } finally {
             setFlag(app, "sync_running", false);
-            // В любом случае (успех, ошибка, ретрай) — планируем следующий синк
-            // на ближайший восход или закат. Цепочка замыкается сама.
             scheduleNextSunSync(app);
         }
         setLong(app, "last_sync_time", System.currentTimeMillis());
         setFlag(app, "last_sync_ok", lastOk);
-        // Результат для индикатора: ok / partial / fail
         String state = lastOk ? "ok" : (partialSeen[0] ? "partial" : "fail");
         app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .edit().putString("last_sync_state", state).apply();
         LogStore.add(app, "Автосинк (" + kind + "): результат — "
                 + ("ok".equals(state) ? "успех"
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
+        // Страховки 01:00 и 06:00 всегда тихие: журнал всё запишет.
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
-        // Страховочные прогоны (01:00 и 06:00) всегда тихие: владелец спит,
-        // журнал всё запишет, при ошибке бэкофф дожмёт сам.
         if (enabled && !kind.startsWith("страховка")) {
-            vibrateByType(app, kind, lastOk || partialSeen[0]);
+            notifyMark(app, kind, lastOk || partialSeen[0]);
         }
         return r;
     }
 
-    /** Какое событие мы отрабатываем: берём метку из данных задачи, при отсутствии — грубая оценка по времени суток. */
+    /** Какое событие мы отрабатываем: метка из данных задачи, при отсутствии — оценка по времени суток. */
     private String eventKind() {
         String t = getInputData().getString(KEY_TYPE);
         if (t != null) return t;
@@ -162,13 +159,11 @@ public class AutoSyncWorker extends Worker {
             return Result.retry();
         }
         lastOk = anyOk[0];
-        // Часть часов нашлась — это нормальный «частичный» результат:
-        // ретрай не нужен, иначе спящие часы гоняют задачу по кругу.
         if (anyOk[0] || partialSeen[0]) return Result.success();
         return Result.retry();
     }
 
-    /** Если после таймаута наш слушатель всё ещё висит на движке — снимаем его и возвращаем прежнего. */
+    /** Если после таймаута наш слушатель всё ещё висит на движке — снимаем его. */
     private static void unwindListener(Context app) {
         try {
             SyncEngine engine = SyncEngine.get(app);
@@ -181,10 +176,6 @@ public class AutoSyncWorker extends Worker {
 
     /**
      * Слушатель движка для фонового прогона.
-     * Все ссылки (latch, anyOk, partialSeen, движок, прежний слушатель)
-     * приходят через конструктор — никаких обращений к чужим локальным переменным.
-     * Если приложения нет на экране (prev == null), пишет лог движка
-     * прямо в постоянный журнал, чтобы ночные прогоны были прозрачными.
      */
     static final class AutoListener implements SyncEngine.Listener {
         private final SyncEngine engine;
@@ -199,8 +190,6 @@ public class AutoSyncWorker extends Worker {
         AutoListener(SyncEngine engine, SyncEngine.Listener prev, Context app,
                      CountDownLatch done, boolean[] anyOk, boolean[] partialSeen) {
             this.engine = engine;
-            // Если на движке остался наш слушатель от зависшего прошлого прогона —
-            // разворачиваем его, чтобы [Auto] не налипал.
             if (prev instanceof AutoListener) {
                 this.prev = ((AutoListener) prev).getPrev();
             } else {
@@ -214,7 +203,6 @@ public class AutoSyncWorker extends Worker {
 
         SyncEngine.Listener getPrev() { return prev; }
 
-        /** Однократное освобождение воркера с восстановлением прежнего слушателя. */
         private synchronized void release(boolean ok) {
             if (released) return;
             released = true;
@@ -235,8 +223,6 @@ public class AutoSyncWorker extends Worker {
         }
 
         @Override public void onSyncResult(boolean ok) {
-            // Освобождение откладываем на следующий шаг главного потока:
-            // статус PARTIAL успеет дойти до нас раньше, чем воркер проснётся.
             main.post(() -> release(ok));
             if (prev != null) prev.onLog("[Auto] finished, ok=" + ok);
             else LogStore.add(app, "[Auto] finished, ok=" + ok);
@@ -245,7 +231,6 @@ public class AutoSyncWorker extends Worker {
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
     }
 
-    /** Хелперы записи состояния в prefs — читаются приложением для индикатора. */
     private static void setFlag(Context ctx, String key, boolean v) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean(key, v).apply();
     }
@@ -254,20 +239,59 @@ public class AutoSyncWorker extends Worker {
     }
 
     /**
-     * Вибрация по типу события (публичный — вызывается и тестовыми кнопками).
-     * Успех (восход и закат): «длинная — три коротких — длинная» (Vibro).
-     * Ошибка: три коротких по 75 мс.
+     * Вибро-отметка через системное уведомление: канал с нашим паттерном,
+     * вибрацию проигрывает сама система — прошивке труднее её заглушить.
+     * Если уведомления запрещены — честный откат на прямой вибромотор.
      */
-    public static void vibrateByType(Context ctx, String type, boolean ok) {
-        if (!ok) {
-            Vibro.errorPattern(ctx);
-        } else {
-            Vibro.syncPattern(ctx);
+    public static void notifyMark(Context ctx, String label, boolean ok) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        long[] pattern = ok ? PAT_OK : PAT_ERR;
+        String channelId = ok ? CH_OK : CH_ERR;
+        boolean viaSystem = false;
+        if (nm != null && nm.areNotificationsEnabled()) {
+            String title = ok ? "Отметка: " + label : "Отметка: " + label + " — ошибка";
+            Notification n;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(channelId, "Вибро-отметки",
+                        NotificationManager.IMPORTANCE_DEFAULT);
+                ch.setSound(null, null);
+                ch.enableVibration(true);
+                ch.setVibrationPattern(pattern);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+                n = new Notification.Builder(ctx, channelId)
+                        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                        .setContentTitle(title)
+                        .setContentText("Вибрацию проигрывает система")
+                        .setTimeoutAfter(20000)
+                        .setAutoCancel(true)
+                        .build();
+            } else {
+                n = new Notification.Builder(ctx)
+                        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                        .setContentTitle(title)
+                        .setContentText("Вибрацию проигрывает система")
+                        .setVibrate(pattern)
+                        .setAutoCancel(true)
+                        .build();
+            }
+            nm.notify((int) (System.currentTimeMillis() & 0x7FFFFFFF), n);
+            viaSystem = true;
+            LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомление отправлено — вибрирует система");
+        }
+        if (!viaSystem) {
+            LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомления запрещены — вибрируем напрямую");
+            if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
         }
     }
 
-    /** Тест фонового пути вибрации: та же задача воркера через 60 секунд.
-        Отдельное имя — якорь восхода/заката не пересоздаётся и не отменяется. */
+    /** Прямая вибрация по типу события (используется кнопкой «Тест ошибки» на экране). */
+    public static void vibrateByType(Context ctx, String type, boolean ok) {
+        if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
+    }
+
+    /** Тест фонового пути: та же задача воркера через 60 секунд, отдельное имя. */
     public static void testBackgroundVibe(Context context) {
         Data data = new Data.Builder().putString(KEY_TYPE, "sunvibe тест").build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
@@ -279,7 +303,7 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
     }
 
-    /** Ставит одноразовый синк на ближайший восход или закат. */
+    /** Ставит одноразовую отметку на ближайший восход или закат. */
     public static void scheduleNextSunSync(Context context) {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
@@ -287,7 +311,6 @@ public class AutoSyncWorker extends Worker {
             LogStore.add(context, "Автосинк: не удалось рассчитать восход/закат");
             return;
         }
-        // Определяем, восход это или закат: событие до полудня — восход, после — закат.
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
         String type = "sunvibe " + (cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset");
@@ -303,7 +326,6 @@ public class AutoSyncWorker extends Worker {
                 + (type.endsWith("sunrise") ? "восход" : "закат") + " в " + when);
     }
 
-    /** Тип ближайшего солнечного события — для разового запуска по кнопке. */
     private static String nextEventType() {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
@@ -312,13 +334,9 @@ public class AutoSyncWorker extends Worker {
         return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
     }
 
-    /**
-     * Страховка: два фиксированных ежедневных прогона (01:00 и 06:00) + ближайший солнечный.
-     * Параметр intervalHours больше не используется — оставлен, чтобы не менять вызов в MainActivity.
-     */
+    /** Страховки 01:00 и 06:00 + ближайший солнечный якорь. */
     public static void schedule(Context context, long intervalHours) {
         WorkManager wm = WorkManager.getInstance(context);
-        // Гасим прежнюю дрейфующую 12-часовую страховку, если была включена.
         wm.cancelUniqueWork(WORK_NAME);
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
@@ -326,7 +344,6 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату");
     }
 
-    /** Один фиксированный ежедневный прогон: период 24 ч, якорь — заданный час (местное время). */
     private static void scheduleFixedBackup(Context context, String workName, int hour) {
         String label = (hour < 10 ? "0" : "") + hour + ":00";
         Data data = new Data.Builder().putString(KEY_TYPE, "страховка " + label).build();
@@ -339,7 +356,6 @@ public class AutoSyncWorker extends Worker {
                 workName, ExistingPeriodicWorkPolicy.REPLACE, request);
     }
 
-    /** Миллис до ближайшего наступления заданного часа (по местному времени телефона). */
     private static long delayUntilNextHour(int hour) {
         Calendar now = Calendar.getInstance();
         Calendar target = (Calendar) now.clone();
@@ -368,5 +384,4 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-            }
-                
+}
