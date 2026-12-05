@@ -36,6 +36,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -60,6 +61,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private TextView autoStatus;
     private TextView devicesView;
+    private TextView sunStatus;
     private TextView logView;
     private EditText macInput;
     private CheckBox autoBox;
@@ -168,8 +170,61 @@ public class MainActivity extends Activity {
         devicesView.setText(sb.toString());
     }
 
+    /** Плашка солнца: ближайшее событие + следующее за ним (восход/закат по хронологии). */
+    private void refreshSun() {
+        if (sunStatus == null) return;
+        int p = palette();
+        long now = System.currentTimeMillis();
+        long first = SunTimes.nextEvent(now);
+        if (first == -1) {
+            sunStatus.setTextColor(C[p][DIM]);
+            sunStatus.setText("Солнце: не удалось рассчитать");
+            return;
+        }
+        long second = SunTimes.nextEvent(first + 60000);
+        sunStatus.setTextColor(C[p][WARN]);
+        sunStatus.setText(sunLine(first, now, true)
+                + (second == -1 ? "" : "\n" + sunLine(second, now, false)));
+    }
+
+    /** Одна строка плашки: «Закат: сегодня в 16:05 (через 5 ч 15 мин)». */
+    private String sunLine(long t, long now, boolean nearest) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(t);
+        // Событие до полудня — восход, после — закат (та же логика, что у воркера)
+        String name = c.get(Calendar.HOUR_OF_DAY) < 12 ? "Восход" : "Закат";
+        Calendar nowC = Calendar.getInstance();
+        nowC.setTimeInMillis(now);
+        Calendar tom = (Calendar) nowC.clone();
+        tom.add(Calendar.DAY_OF_YEAR, 1);
+        String day;
+        if (c.get(Calendar.YEAR) == nowC.get(Calendar.YEAR)
+                && c.get(Calendar.DAY_OF_YEAR) == nowC.get(Calendar.DAY_OF_YEAR)) {
+            day = "сегодня";
+        } else if (c.get(Calendar.YEAR) == tom.get(Calendar.YEAR)
+                && c.get(Calendar.DAY_OF_YEAR) == tom.get(Calendar.DAY_OF_YEAR)) {
+            day = "завтра";
+        } else {
+            day = new SimpleDateFormat("dd.MM", Locale.getDefault()).format(new Date(t));
+        }
+        String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
+        StringBuilder sb = new StringBuilder(name).append(": ").append(day).append(" в ").append(time);
+        if (nearest) {
+            long ms = t - now;
+            if (ms > 0) {
+                long h = ms / 3600000;
+                long m = (ms % 3600000) / 60000;
+                sb.append(" (через ");
+                if (h > 0) sb.append(h).append(" ч ");
+                sb.append(m).append(" мин)");
+            }
+        }
+        return sb.toString();
+    }
+
     /** Индикатор автосинка: выполняется / зависло / последний результат (ok / partial / fail). */
     private void refreshAutoStatus() {
+        refreshSun();
         if (autoStatus == null) return;
         refreshDevices();
         int p = palette();
@@ -263,6 +318,11 @@ public class MainActivity extends Activity {
             log("Список сохранённых часов очищен");
         });
         root.addView(clearButton);
+
+        // Плашка солнца: ближайшее событие с обратным отсчётом + следующее за ним
+        sunStatus = new TextView(this);
+        sunStatus.setTextSize(15);
+        root.addView(sunStatus);
 
         devicesView = new TextView(this);
         devicesView.setTextSize(15);
