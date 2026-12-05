@@ -33,9 +33,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Background auto-sync.
  * Режим: синк на ближайший восход/закат (по SunTimes),
- * плюс два фиксированных страховочных прогона ежедневно в 01:00 и 06:00
- * (вместо прежнего дрейфующего 12-часового интервала; интервал отсчитывался
- * от момента включения и со временем уплывал на ночь).
+ * плюс два фиксированных страховочных прогона ежедневно в 01:00 и 06:00.
  * После синка — вибрация по типу события (если включена галочкой).
  * Состояние задачи пишется в prefs, чтобы приложение могло показывать индикатор.
  * Результат различает: успех / частично (не все часы) / ошибка.
@@ -48,6 +46,8 @@ public class AutoSyncWorker extends Worker {
     /** Фиксированные страховочные прогоны: 01:00 и 06:00 ежедневно. */
     private static final String NIGHT_WORK_NAME = "powerwatch-backup-0100";
     private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
+    /** Отдельная задача фонового теста вибрации — якорь восхода/заката не трогает. */
+    private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
     private static final String KEY_TYPE = "type";
 
     /** Флаг успеха последнего синка (для вибрации). */
@@ -69,9 +69,9 @@ public class AutoSyncWorker extends Worker {
         // часы не трогаем. Синк остаётся на страховках 01:00/06:00
         // и на разовой кнопке. Решение владельца 04-12.
         if (kind.startsWith("sunvibe")) {
-            LogStore.add(app, "Вибро-отметка ("
-                    + (kind.endsWith("sunrise") ? "восход" : "закат")
-                    + "): вибрация без синка");
+            String label = kind.endsWith("sunrise") ? "восход"
+                    : kind.endsWith("sunset") ? "закат" : "фоно-тест";
+            LogStore.add(app, "Вибро-отметка (" + label + "): вибрация без синка");
             boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getBoolean("vibrate_on_sync", true);
             if (vibeOn) vibrateByType(app, kind, true);
@@ -266,6 +266,19 @@ public class AutoSyncWorker extends Worker {
         }
     }
 
+    /** Тест фонового пути вибрации: та же задача воркера через 60 секунд.
+        Отдельное имя — якорь восхода/заката не пересоздаётся и не отменяется. */
+    public static void testBackgroundVibe(Context context) {
+        Data data = new Data.Builder().putString(KEY_TYPE, "sunvibe тест").build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
+                .setInitialDelay(60, TimeUnit.SECONDS)
+                .setInputData(data)
+                .build();
+        WorkManager.getInstance(context).enqueueUniqueWork(
+                BG_TEST_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
+        LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
+    }
+
     /** Ставит одноразовый синк на ближайший восход или закат. */
     public static void scheduleNextSunSync(Context context) {
         long now = System.currentTimeMillis();
@@ -356,3 +369,4 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(context, "Автосинк выключен");
     }
             }
+                
