@@ -365,11 +365,11 @@ public class MainActivity extends Activity {
         b.setMinWidth(0);
         b.setMinimumHeight(0);
         b.setMinimumWidth(0);
-        int vpad = dp(7), hpad = dp(12);
+        int vpad = dp(4), hpad = dp(8);
         b.setPadding(hpad, vpad, hpad, vpad);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(3);
         b.setLayoutParams(lp);
         return b;
     }
