@@ -64,7 +64,6 @@ public class AutoSyncWorker extends Worker {
                     .getBoolean("vibrate_on_sync", true);
             if (vibeOn) {
                 notifyMark(app, label, true);
-                
             } else {
                 LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
             }
@@ -230,9 +229,30 @@ public class AutoSyncWorker extends Worker {
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         long[] pattern = ok ? PAT_OK : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
+        
+        // --- НОВЫЙ БЛОК: Красивое время для уведомления ---
+        String title;
+        String text;
+        
+        Calendar cal = Calendar.getInstance();
+        int hour = cal.get(Calendar.HOUR_OF_DAY);
+        int minute = cal.get(Calendar.MINUTE);
+        String timeStr = hour + "-" + String.format(Locale.US, "%02d", minute);
+
+        if (label.equals("восход")) {
+            title = "Время восхода " + timeStr;
+            text = "Встречаем новый день вместе с солнцем";
+        } else if (label.equals("закат")) {
+            title = "Время захода " + timeStr;
+            text = "Солнце уходит спать 🌇";
+        } else {
+            title = "Отметка: " + label;
+            text = "Вибрацию проигрывает система";
+        }
+        // ---------------------------------------------------
+
         boolean viaSystem = false;
         if (nm != null && nm.areNotificationsEnabled()) {
-            String title = ok ? "Отметка: " + label : "Отметка: " + label + " — ошибка";
             Notification n;
             if (Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel ch = new NotificationChannel(channelId, "Вибро-отметки",
@@ -245,7 +265,7 @@ public class AutoSyncWorker extends Worker {
                 n = new Notification.Builder(ctx, channelId)
                         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                         .setContentTitle(title)
-                        .setContentText("Вибрацию проигрывает система")
+                        .setContentText(text)
                         .setTimeoutAfter(20000)
                         .setAutoCancel(true)
                         .build();
@@ -253,7 +273,7 @@ public class AutoSyncWorker extends Worker {
                 n = new Notification.Builder(ctx)
                         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                         .setContentTitle(title)
-                        .setContentText("Вибрацию проигрывает система")
+                        .setContentText(text)
                         .setVibrate(pattern)
                         .setAutoCancel(true)
                         .build();
