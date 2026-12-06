@@ -11,7 +11,6 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import androidx.annotation.Nullable;
-import androidx.core.app.NotificationCompat;
 
 import java.util.Calendar;
 import java.util.Locale;
@@ -82,13 +81,23 @@ public class ForegroundService extends Service {
             text = "Точное время: " + timeStr;
         }
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setOngoing(true)
-                .build();
+        Notification n;
+if (Build.VERSION.SDK_INT >= 26) {
+    n = new Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setOngoing(true)
+            .build();
+} else {
+    n = new Notification.Builder(this)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setOngoing(true)
+            .build();
+}
+return n;
     }
 
     private void updateNotif() {
