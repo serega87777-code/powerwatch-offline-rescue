@@ -382,4 +382,4 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-        }
+                   }
