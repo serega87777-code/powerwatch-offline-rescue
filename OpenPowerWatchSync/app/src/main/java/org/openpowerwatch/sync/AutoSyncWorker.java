@@ -38,6 +38,7 @@ public class AutoSyncWorker extends Worker {
     private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
     private static final String KEY_TYPE = "type";
+    private static final String KEY_TIME = "scheduled_time";
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
@@ -56,6 +57,10 @@ public class AutoSyncWorker extends Worker {
     public Result doWork() {
         Context app = getApplicationContext();
         String kind = eventKind();
+        
+        // Получаем точное время, на которое была поставлена задача
+        long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
+
         // Вибро-отметка: по восходу/закату только вибрируем, часы не трогаем.
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
@@ -63,7 +68,7 @@ public class AutoSyncWorker extends Worker {
             boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getBoolean("vibrate_on_sync", true);
             if (vibeOn) {
-                notifyMark(app, label, true);
+                notifyMark(app, label, true, scheduledTime);
             } else {
                 LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
             }
@@ -92,7 +97,7 @@ public class AutoSyncWorker extends Worker {
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
         if (enabled && !kind.startsWith("страховка")) {
-            notifyMark(app, kind, lastOk || partialSeen[0]);
+            notifyMark(app, kind, lastOk || partialSeen[0], System.currentTimeMillis());
         }
         return r;
     }
@@ -224,17 +229,17 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
-    public static void notifyMark(Context ctx, String label, boolean ok) {
+    public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         long[] pattern = ok ? PAT_OK : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
         
-        // --- НОВЫЙ БЛОК: Красивое время для уведомления ---
         String title;
         String text;
         
         Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(eventTime);
         int hour = cal.get(Calendar.HOUR_OF_DAY);
         int minute = cal.get(Calendar.MINUTE);
         String timeStr = hour + "-" + String.format(Locale.US, "%02d", minute);
@@ -249,7 +254,6 @@ public class AutoSyncWorker extends Worker {
             title = "Отметка: " + label;
             text = "Вибрацию проигрывает система";
         }
-        // ---------------------------------------------------
 
         boolean viaSystem = false;
         if (nm != null && nm.areNotificationsEnabled()) {
@@ -293,7 +297,10 @@ public class AutoSyncWorker extends Worker {
     }
 
     public static void testBackgroundVibe(Context context) {
-        Data data = new Data.Builder().putString(KEY_TYPE, "sunvibe тест").build();
+        Data data = new Data.Builder()
+                .putString(KEY_TYPE, "sunvibe тест")
+                .putLong(KEY_TIME, System.currentTimeMillis())
+                .build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInitialDelay(60, TimeUnit.SECONDS)
                 .setInputData(data)
@@ -313,7 +320,12 @@ public class AutoSyncWorker extends Worker {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
         String type = "sunvibe " + (cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset");
-        Data data = new Data.Builder().putString(KEY_TYPE, type).build();
+        
+        Data data = new Data.Builder()
+                .putString(KEY_TYPE, type)
+                .putLong(KEY_TIME, next)
+                .build();
+                
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInitialDelay(next - now, TimeUnit.MILLISECONDS)
                 .setInputData(data)
@@ -367,7 +379,10 @@ public class AutoSyncWorker extends Worker {
 
     public static void runOnceNow(Context context) {
         LogStore.add(context, "Запуск разового автосинка (кнопка)");
-        Data data = new Data.Builder().putString(KEY_TYPE, nextEventType()).build();
+        Data data = new Data.Builder()
+                .putString(KEY_TYPE, nextEventType())
+                .putLong(KEY_TIME, System.currentTimeMillis())
+                .build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInputData(data)
                 .build();
@@ -382,4 +397,4 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-                   }
+                     }
