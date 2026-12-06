@@ -101,7 +101,7 @@ for (final String mac : macs) {
     }
     scheduleNextSunSync(app);
     return Result.success();
-}
+        }
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
