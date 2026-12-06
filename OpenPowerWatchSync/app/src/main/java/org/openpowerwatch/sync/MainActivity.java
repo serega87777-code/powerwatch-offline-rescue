@@ -661,7 +661,7 @@ public class MainActivity extends Activity {
         } else if (Build.VERSION.SDK_INT >= 23) {
             requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION }, 42);
         }
-                      }
+                      
      private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }   
 }
 }
