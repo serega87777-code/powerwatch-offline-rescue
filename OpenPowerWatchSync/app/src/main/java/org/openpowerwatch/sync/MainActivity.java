@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
+    private CheckBox cbShowCountdown; // <--- Теперь это переменная класса
     private SyncEngine engine;
     private String currentMac;
 
@@ -116,15 +117,18 @@ public class MainActivity extends Activity {
         }
         uiTick.post(tickRunner);
 
-        // --- АВТОМАТИЧЕСКОЕ ДОБАВЛЕНИЕ ГАЛОЧКИ ---
-        android.widget.CheckBox cbShowCountdown = new android.widget.CheckBox(this);
+        // --- ГАЛОЧКА ОТСЧЕТА ---
+        cbShowCountdown = new CheckBox(this);
         cbShowCountdown.setText("Показывать отсчет в шторке");
         cbShowCountdown.setPadding(0, 16, 0, 16);
+        cbShowCountdown.setTextColor(C[palette()][TEXT]);
+        cbShowCountdown.setVisibility(View.GONE); // Скрыта по умолчанию
 
         boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
                 .getBoolean("show_countdown", true);
         cbShowCountdown.setChecked(showCountdown);
 
+        // Добавляем на экран (находим корневой LinearLayout)
         android.view.ViewGroup rootLayout = (android.view.ViewGroup) findViewById(android.R.id.content);
         if (rootLayout != null && rootLayout.getChildCount() > 0) {
             android.view.ViewGroup mainView = (android.view.ViewGroup) rootLayout.getChildAt(0);
@@ -161,7 +165,7 @@ public class MainActivity extends Activity {
                 startService(serviceIntent);
             }
         }
-        // ------------------------------------------
+        // ------------------------
     }
 
     @Override protected void onDestroy() {
@@ -476,6 +480,7 @@ public class MainActivity extends Activity {
     private void toggleTests() {
         testsVisible = !testsVisible;
         int vis = testsVisible ? View.VISIBLE : View.GONE;
+        cbShowCountdown.setVisibility(vis); // <--- Скрываем/показываем галочку
         testSunset.setVisibility(vis);
         testSunrise.setVisibility(vis);
         testError.setVisibility(vis);
@@ -661,7 +666,7 @@ public class MainActivity extends Activity {
         } else if (Build.VERSION.SDK_INT >= 23) {
             requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION }, 42);
         }
-    } // <--- ЭТА СКОБКА ЗАКРЫВАЕТ МЕТОД requestNeededPermissions (у тебя её не было)
+    }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-} // <--- ЭТА СКОБКА ЗАКРЫВАЕТ КЛАСС MainActivity (и она должна быть одна)
+                }
