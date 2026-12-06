@@ -408,3 +408,4 @@ for (final String mac : macs) {
         LogStore.add(context, "Автосинк выключен");
     }
 }
+}
