@@ -640,4 +640,54 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
+
+// --- АВТОМАТИЧЕСКОЕ ДОБАВЛЕНИЕ ГАЛОЧКИ ---
+android.widget.CheckBox cbShowCountdown = new android.widget.CheckBox(this);
+cbShowCountdown.setText("Показывать отсчет в шторке");
+cbShowCountdown.setPadding(0, 16, 0, 16);
+
+boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
+        .getBoolean("show_countdown", true);
+cbShowCountdown.setChecked(showCountdown);
+
+// Автоматически ищем, куда добавить галочку (в твой ScrollView или LinearLayout)
+android.view.ViewGroup rootLayout = (android.view.ViewGroup) findViewById(android.R.id.content);
+if (rootLayout != null && rootLayout.getChildCount() > 0) {
+    android.view.ViewGroup mainView = (android.view.ViewGroup) rootLayout.getChildAt(0);
+    if (mainView instanceof android.widget.LinearLayout) {
+        ((android.widget.LinearLayout) mainView).addView(cbShowCountdown);
+    } else if (mainView instanceof android.widget.ScrollView) {
+        android.widget.ScrollView sv = (android.widget.ScrollView) mainView;
+        if (sv.getChildCount() > 0 && sv.getChildAt(0) instanceof android.widget.LinearLayout) {
+            ((android.widget.LinearLayout) sv.getChildAt(0)).addView(cbShowCountdown);
+        }
+    }
+}
+
+// Логика переключения
+cbShowCountdown.setOnCheckedChangeListener((buttonView, isChecked) -> {
+    android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
+    if (isChecked) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent);
+        } else {
+            startService(serviceIntent);
+        }
+    } else {
+        stopService(serviceIntent);
+    }
+    getSharedPreferences("settings", MODE_PRIVATE)
+            .edit().putBoolean("show_countdown", isChecked).apply();
+});
+
+// Запускаем сервис при старте, если галочка стоит
+if (showCountdown) {
+    android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        startForegroundService(serviceIntent);
+    } else {
+        startService(serviceIntent);
+    }
+}
+// ------------------------------------------
 }
