@@ -77,31 +77,37 @@ public class ForegroundService extends Service {
             long m = TimeUnit.MILLISECONDS.toMinutes(diff) % 60;
             
             String timeStr = String.format(Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
-            title = (isRise ? "🌅 Восход через " : "🌇 Закат через ") + (h > 0 ? h + " ч " : "") + m + " мин";
-            text = "Точное время: " + timeStr;
+            
+            if (isRise) {
+                title = "Восход через " + (h > 0 ? h + " ч " : "") + m + " мин";
+                text = "🌅 Точное время: " + timeStr;
+            } else {
+                title = "Закат через " + (h > 0 ? h + " ч " : "") + m + " мин";
+                text = "🌇 Точное время: " + timeStr;
+            }
         }
 
         Notification n;
-if (Build.VERSION.SDK_INT >= 26) {
-    n = new Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setOngoing(true)
-            .build();
-} else {
-    n = new Notification.Builder(this)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setOngoing(true)
-            .build();
-}
-return n;
+        if (Build.VERSION.SDK_INT >= 26) {
+            n = new Notification.Builder(this, CHANNEL_ID)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.ic_menu_compass)
+                    .setOngoing(true)
+                    .build();
+        } else {
+            n = new Notification.Builder(this)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.ic_menu_compass)
+                    .setOngoing(true)
+                    .build();
+        }
+        return n;
     }
 
     private void updateNotif() {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(NOTIF_ID, buildNotif());
     }
-              }
+        }
