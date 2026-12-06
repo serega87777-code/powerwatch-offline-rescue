@@ -75,10 +75,26 @@ public class AutoSyncWorker extends Worker {
     if (vibeOn) {
         notifyMark(app, label, true);
         
-        // ДОБАВЛЕНО: отправка вибрации на часы
-        Set<String> macs = SyncEngine.savedMacs(app);
-        for (String mac : macs) {
-            SyncEngine.get(app).sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x80, 0x10});
+        // ДОБАВЛЕНО: перебор команд вибрации
+Set<String> macs = SyncEngine.savedMacs(app);
+for (final String mac : macs) {
+    final SyncEngine engine = SyncEngine.get(app);
+    
+    // 1. Скрыть анимацию синка (84 41)
+    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        engine.sendVibeCommand(mac, new byte[]{(byte) 0x84, 0x41});
+    }, 0);
+    
+    // 2. Старт синка активности (81 0F 00 81 10)
+    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x81, 0x10});
+    }, 2000);
+    
+    // 3. Старт синка бега (81 0F 00 80 10)
+    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x80, 0x10});
+    }, 4000);
+}
         } 
     } else {
         LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
