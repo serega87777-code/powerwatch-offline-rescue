@@ -78,7 +78,7 @@ public class AutoSyncWorker extends Worker {
         // ДОБАВЛЕНО: отправка вибрации на часы
         Set<String> macs = SyncEngine.savedMacs(app);
         for (String mac : macs) {
-            SyncEngine.get(app).sendVibeCommand(mac, new byte[]{(byte) 0x84, 0x41});
+            SyncEngine.get(app).sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x80, 0x10});
         } 
     } else {
         LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
