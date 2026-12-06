@@ -65,24 +65,6 @@ public class AutoSyncWorker extends Worker {
             if (vibeOn) {
                 notifyMark(app, label, true);
                 
-                // ДОБАВЛЕНО: перебор команд вибрации
-                Set<String> macs = SyncEngine.savedMacs(app);
-                for (final String mac : macs) {
-                    final SyncEngine engine = SyncEngine.get(app);
-                    
-                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        engine.sendVibeCommand(mac, new byte[]{(byte) 0x84, 0x41});
-                    }, 0);
-                    
-                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x81, 0x10});
-                    }, 2000);
-                    
-                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x80, 0x10});
-                    }, 4000);
-                }
-                
             } else {
                 LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
             }
