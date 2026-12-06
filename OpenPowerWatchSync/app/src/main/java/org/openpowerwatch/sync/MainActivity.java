@@ -45,18 +45,15 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
 
-    // ---------- Палитры (день / ночь) ----------
     private static final int[][] C = {
-        { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A, 0xFF1B7F3B, 0xFFB3261E, 0xFFB26A00 }, // светлая
-        { 0xFF0F1115, 0xFF1A2029, 0xFF1F2630, 0xFFE6EDF3, 0xFF8A93A0, 0xFF4CC38A, 0xFFFF6B64, 0xFFE0A03A }  // тёмная
+        { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A, 0xFF1B7F3B, 0xFFB3261E, 0xFFB26A00 },
+        { 0xFF0F1115, 0xFF1A2029, 0xFF1F2630, 0xFFE6EDF3, 0xFF8A93A0, 0xFF4CC38A, 0xFFFF6B64, 0xFFE0A03A }
     };
     private static final int BG = 0, INPUT = 1, BTN = 2, TEXT = 3, DIM = 4, OK = 5, ERR = 6, WARN = 7;
 
     private static final int REQ_EXPORT = 101;
     private static final int REQ_IMPORT = 102;
-
-    /** После стольких секунд задача автосинка считается зависшей. */
-    private static final long RUN_STUCK_MS = 210000; // 3,5 мин (внутренний таймаут воркера — 3 мин)
+    private static final long RUN_STUCK_MS = 210000;
 
     private TextView status;
     private TextView autoStatus;
@@ -118,6 +115,53 @@ public class MainActivity extends Activity {
             AutoSyncWorker.schedule(this, 12);
         }
         uiTick.post(tickRunner);
+
+        // --- АВТОМАТИЧЕСКОЕ ДОБАВЛЕНИЕ ГАЛОЧКИ ---
+        android.widget.CheckBox cbShowCountdown = new android.widget.CheckBox(this);
+        cbShowCountdown.setText("Показывать отсчет в шторке");
+        cbShowCountdown.setPadding(0, 16, 0, 16);
+
+        boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
+                .getBoolean("show_countdown", true);
+        cbShowCountdown.setChecked(showCountdown);
+
+        android.view.ViewGroup rootLayout = (android.view.ViewGroup) findViewById(android.R.id.content);
+        if (rootLayout != null && rootLayout.getChildCount() > 0) {
+            android.view.ViewGroup mainView = (android.view.ViewGroup) rootLayout.getChildAt(0);
+            if (mainView instanceof android.widget.LinearLayout) {
+                ((android.widget.LinearLayout) mainView).addView(cbShowCountdown);
+            } else if (mainView instanceof android.widget.ScrollView) {
+                android.widget.ScrollView sv = (android.widget.ScrollView) mainView;
+                if (sv.getChildCount() > 0 && sv.getChildAt(0) instanceof android.widget.LinearLayout) {
+                    ((android.widget.LinearLayout) sv.getChildAt(0)).addView(cbShowCountdown);
+                }
+            }
+        }
+
+        cbShowCountdown.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
+            if (isChecked) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent);
+                } else {
+                    startService(serviceIntent);
+                }
+            } else {
+                stopService(serviceIntent);
+            }
+            getSharedPreferences("settings", MODE_PRIVATE)
+                    .edit().putBoolean("show_countdown", isChecked).apply();
+        });
+
+        if (showCountdown) {
+            android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent);
+            } else {
+                startService(serviceIntent);
+            }
+        }
+        // ------------------------------------------
     }
 
     @Override protected void onDestroy() {
@@ -126,7 +170,6 @@ public class MainActivity extends Activity {
         if (engine != null) engine.setListener(null);
     }
 
-    /** Показывает в журнале записи за последние 24 часа из постоянного хранилища. */
     private void loadLogHistory() {
         List<String> history = LogStore.last24h(this);
         if (history.isEmpty()) return;
@@ -135,7 +178,6 @@ public class MainActivity extends Activity {
         logView.append(sb.toString());
     }
 
-    /** Копирует полный журнал за 24 часа в буфер обмена одной кнопкой. */
     private void copyLog() {
         List<String> lines = LogStore.last24h(this);
         if (lines.isEmpty()) { fail("Журнал пуст — копировать нечего"); return; }
@@ -148,13 +190,11 @@ public class MainActivity extends Activity {
         log("Журнал скопирован в буфер обмена (" + lines.size() + " записей)");
     }
 
-    /** Текущая палитра: 0 — светлая, 1 — тёмная (по системной теме смартфона). */
     private int palette() {
         int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
     }
 
-    /** Строка со списком сохранённых часов; во время синка отмечает текущее подключение. */
     private void refreshDevices() {
         if (devicesView == null) return;
         Set<String> macs = SyncEngine.savedMacs(this);
@@ -171,7 +211,6 @@ public class MainActivity extends Activity {
         devicesView.setText(sb.toString());
     }
 
-    /** Плашка солнца: ближайшее событие + следующее за ним (восход/закат по хронологии). */
     private void refreshSun() {
         if (sunStatus == null) return;
         int p = palette();
@@ -188,11 +227,9 @@ public class MainActivity extends Activity {
                 + (second == -1 ? "" : "\n" + sunLine(second, now, false)));
     }
 
-    /** Одна строка плашки: «Закат: сегодня в 16:05 (через 5 ч 15 мин)». */
     private String sunLine(long t, long now, boolean nearest) {
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(t);
-        // Событие до полудня — восход, после — закат (та же логика, что у воркера)
         String name = c.get(Calendar.HOUR_OF_DAY) < 12 ? "Восход" : "Закат";
         Calendar nowC = Calendar.getInstance();
         nowC.setTimeInMillis(now);
@@ -223,7 +260,6 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    /** Индикатор автосинка: выполняется / зависло / последний результат (ok / partial / fail). */
     private void refreshAutoStatus() {
         refreshSun();
         if (autoStatus == null) return;
@@ -248,10 +284,7 @@ public class MainActivity extends Activity {
                 autoStatus.setText("Автосинк: ещё не запускался");
             } else {
                 String state = prefs.getString("last_sync_state", null);
-                if (state == null) {
-                    // старая запись без состояния — читаем прежний флаг
-                    state = prefs.getBoolean("last_sync_ok", false) ? "ok" : "fail";
-                }
+                if (state == null) state = prefs.getBoolean("last_sync_ok", false) ? "ok" : "fail";
                 String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(t));
                 if ("ok".equals(state)) {
                     autoStatus.setTextColor(C[p][OK]);
@@ -285,7 +318,6 @@ public class MainActivity extends Activity {
         macInput.setHintTextColor(dim);
         macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
         macInput.setText(getPrefs().getString("last_mac", ""));
-        // Секретный переключатель: долгое нажатие на поле MAC показывает/прячет дополнительные кнопки
         macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(macInput);
 
@@ -320,7 +352,6 @@ public class MainActivity extends Activity {
         });
         root.addView(clearButton);
 
-        // Плашка солнца: ближайшее событие с обратным отсчётом + следующее за ним
         sunStatus = new TextView(this);
         sunStatus.setTextSize(15);
         root.addView(sunStatus);
@@ -406,11 +437,10 @@ public class MainActivity extends Activity {
         testError.setVisibility(View.GONE);
         root.addView(testError);
 
-        // Тест фонового пути вибрации: та же задача воркера, но через 60 секунд
         testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
         testBgVibe.setOnClickListener(v -> {
-            Vibro.syncPattern(this);              // контрольная вибрация сразу
-            AutoSyncWorker.testBackgroundVibe(this); // и фоновая — через минуту
+            Vibro.syncPattern(this);
+            AutoSyncWorker.testBackgroundVibe(this);
         });
         testBgVibe.setVisibility(View.GONE);
         root.addView(testBgVibe);
@@ -430,7 +460,6 @@ public class MainActivity extends Activity {
         b.setTextColor(textColor);
         b.setBackgroundTintList(ColorStateList.valueOf(bgColor));
         b.setAllCaps(true);
-        // Снимаем встроенные минимумы Material-кнопки — размер задаёт паддинг
         b.setMinHeight(0);
         b.setMinWidth(0);
         b.setMinimumHeight(0);
@@ -459,9 +488,6 @@ public class MainActivity extends Activity {
                 : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
     }
 
-    // ---------- Экспорт и импорт настроек ----------
-
-    /** Сохраняет MAC-адреса и галочки в читаемый JSON-файл через стандартный диалог Android. */
     private void exportSettings() {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -474,7 +500,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Открывает ранее сохранённый JSON и восстанавливает список часов и галочки. */
     private void importSettings() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -511,6 +536,7 @@ public class MainActivity extends Activity {
             JSONObject prefs = new JSONObject();
             prefs.put("autosync", getPrefs().getBoolean("autosync", false));
             prefs.put("vibrate_on_sync", getPrefs().getBoolean("vibrate_on_sync", true));
+            prefs.put("show_countdown", getPrefs().getBoolean("show_countdown", true));
             String lastMac = getPrefs().getString("last_mac", "");
             if (!lastMac.isEmpty()) prefs.put("last_mac", lastMac);
             root.put("prefs", prefs);
@@ -551,10 +577,10 @@ public class MainActivity extends Activity {
                 SharedPreferences.Editor ed = getPrefs().edit();
                 if (prefs.has("autosync")) ed.putBoolean("autosync", prefs.optBoolean("autosync", false));
                 if (prefs.has("vibrate_on_sync")) ed.putBoolean("vibrate_on_sync", prefs.optBoolean("vibrate_on_sync", true));
+                if (prefs.has("show_countdown")) ed.putBoolean("show_countdown", prefs.optBoolean("show_countdown", true));
                 if (prefs.has("last_mac")) ed.putString("last_mac", prefs.optString("last_mac", ""));
                 ed.apply();
             }
-            // Обновляем экран под восстановленные значения (слушатели сработают и перепланируют автосинк)
             macInput.setText(getPrefs().getString("last_mac", ""));
             buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
             autoBox.setChecked(getPrefs().getBoolean("autosync", false));
@@ -565,8 +591,6 @@ public class MainActivity extends Activity {
             fail("Ошибка чтения бэкапа: " + e.getMessage());
         }
     }
-
-    // ---------- Обычная логика ----------
 
     private SharedPreferences getPrefs() { return getSharedPreferences("settings", MODE_PRIVATE); }
 
@@ -637,57 +661,5 @@ public class MainActivity extends Activity {
         } else if (Build.VERSION.SDK_INT >= 23) {
             requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION }, 42);
         }
-    }
-
-    private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-
-// --- АВТОМАТИЧЕСКОЕ ДОБАВЛЕНИЕ ГАЛОЧКИ ---
-android.widget.CheckBox cbShowCountdown = new android.widget.CheckBox(this);
-cbShowCountdown.setText("Показывать отсчет в шторке");
-cbShowCountdown.setPadding(0, 16, 0, 16);
-
-boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
-        .getBoolean("show_countdown", true);
-cbShowCountdown.setChecked(showCountdown);
-
-// Автоматически ищем, куда добавить галочку (в твой ScrollView или LinearLayout)
-android.view.ViewGroup rootLayout = (android.view.ViewGroup) findViewById(android.R.id.content);
-if (rootLayout != null && rootLayout.getChildCount() > 0) {
-    android.view.ViewGroup mainView = (android.view.ViewGroup) rootLayout.getChildAt(0);
-    if (mainView instanceof android.widget.LinearLayout) {
-        ((android.widget.LinearLayout) mainView).addView(cbShowCountdown);
-    } else if (mainView instanceof android.widget.ScrollView) {
-        android.widget.ScrollView sv = (android.widget.ScrollView) mainView;
-        if (sv.getChildCount() > 0 && sv.getChildAt(0) instanceof android.widget.LinearLayout) {
-            ((android.widget.LinearLayout) sv.getChildAt(0)).addView(cbShowCountdown);
-        }
-    }
-}
-
-// Логика переключения
-cbShowCountdown.setOnCheckedChangeListener((buttonView, isChecked) -> {
-    android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
-    if (isChecked) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            startForegroundService(serviceIntent);
-        } else {
-            startService(serviceIntent);
-        }
-    } else {
-        stopService(serviceIntent);
-    }
-    getSharedPreferences("settings", MODE_PRIVATE)
-            .edit().putBoolean("show_countdown", isChecked).apply();
-});
-
-// Запускаем сервис при старте, если галочка стоит
-if (showCountdown) {
-    android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-        startForegroundService(serviceIntent);
-    } else {
-        startService(serviceIntent);
-    }
-}
-// ------------------------------------------
-}
+                      }
+        
