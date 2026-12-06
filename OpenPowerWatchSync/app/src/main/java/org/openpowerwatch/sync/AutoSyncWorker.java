@@ -68,18 +68,24 @@ public class AutoSyncWorker extends Worker {
         String kind = eventKind();
         // Вибро-отметка: по восходу/закату только вибрируем, часы не трогаем.
         if (kind.startsWith("sunvibe")) {
-            String label = kind.endsWith("sunrise") ? "восход"
-                    : kind.endsWith("sunset") ? "закат" : "фоно-тест";
-            boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                    .getBoolean("vibrate_on_sync", true);
-            if (vibeOn) {
-                notifyMark(app, label, true);
-            } else {
-                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
-            }
-            scheduleNextSunSync(app);
-            return Result.success();
-        }
+    String label = kind.endsWith("sunrise") ? "восход"
+            : kind.endsWith("sunset") ? "закат" : "фоно-тест";
+    boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getBoolean("vibrate_on_sync", true);
+    if (vibeOn) {
+        notifyMark(app, label, true);
+        
+        // ДОБАВЛЕНО: отправка вибрации на часы
+        Set<String> macs = SyncEngine.savedMacs(app);
+        for (String mac : macs) {
+            SyncEngine.get(app).sendVibeCommand(mac, new byte[]{(byte) 0x84, 0x40});
+        } 
+    } else {
+        LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
+    }
+    scheduleNextSunSync(app);
+    return Result.success();
+}
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
