@@ -37,17 +37,11 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
 
-/**
- * Shared BLE sync engine: scan, connect, MAC queue, time write.
- * Used by MainActivity (UI) and AutoSyncWorker (background).
- * Contains no original app assets and no private device identifiers.
- */
 public class SyncEngine {
 
     public interface Listener {
         void onStatus(String s);
         void onLog(String s);
-        /** Итог всей очереди: true = синхронизировались ВСЕ часы из списка. */
         void onSyncResult(boolean allOk);
         void onScanFinished(Map<String, BluetoothDevice> found);
     }
@@ -65,7 +59,6 @@ public class SyncEngine {
     };
 
     private static final String KEY_MACS = "sync_macs";
-
     private static SyncEngine instance;
 
     public static synchronized SyncEngine get(Context context) {
@@ -101,8 +94,6 @@ public class SyncEngine {
     public synchronized Listener getListener() { return this.listener; }
     public synchronized boolean isBusy() { return busy; }
 
-    // ---- saved MAC list (prefs) ----
-
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
     public static Set<String> savedMacs(Context c) {
@@ -122,8 +113,6 @@ public class SyncEngine {
 
     public static void clearSavedMacs(Context c) { prefs(c).edit().remove(KEY_MACS).apply(); }
 
-    // ---- UI-safe emit ----
-
     private void emitStatus(final String s) {
         handler.post(() -> { Listener l = listener; if (l != null) l.onStatus(s); });
     }
@@ -132,16 +121,11 @@ public class SyncEngine {
         handler.post(() -> { Listener l = listener; if (l != null) l.onLog(s); });
     }
 
-    // ---- scan ----
-
     @SuppressLint("MissingPermission")
     public void startScan(long ms) {
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
-        if (adapter == null || !adapter.isEnabled()) {
-            emitStatus("ERROR: Bluetooth is off");
-            return;
-        }
+        if (adapter == null || !adapter.isEnabled()) { emitStatus("ERROR: Bluetooth is off"); return; }
         if (scanning) return;
         found.clear();
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
@@ -170,10 +154,7 @@ public class SyncEngine {
         }, ms);
     }
 
-    // ---- queue of MACs ----
-
     public void clearQueue() { macQueue.clear(); }
-
     public void queueMac(String mac) {
         if (mac != null && mac.trim().length() == 17) macQueue.add(mac.trim().toUpperCase(Locale.US));
     }
@@ -214,11 +195,7 @@ public class SyncEngine {
         emitLog("Connecting to " + mac + " ...");
         watchdog = () -> { if (!macDone) failCurrent("Timeout: " + mac); };
         handler.postDelayed(watchdog, 45000);
-        try {
-            gatt = device.connectGatt(context, false, gattCb);
-        } catch (Exception e) {
-            failCurrent("connectGatt failed: " + e.getMessage());
-        }
+        try { gatt = device.connectGatt(context, false, gattCb); } catch (Exception e) { failCurrent("connectGatt failed: " + e.getMessage()); }
     }
 
     @SuppressLint("MissingPermission")
@@ -240,7 +217,7 @@ public class SyncEngine {
             failCount++;
             emitStatus("ERROR: " + why);
             emitLog("FAIL " + currentMac + ": " + why);
-            vibrate(150, 2);   // два коротких — сбой, воркер сделает ретрай
+            vibrate(150, 2);
             closeGatt();
             handler.postDelayed(this::processNext, 1500);
         });
@@ -254,22 +231,11 @@ public class SyncEngine {
             okCount++;
             emitLog("SYNC OK: " + currentMac);
             emitStatus("Synced " + currentMac);
-            vibrate(300, 0);   // один длинный — успех
+            vibrate(300, 0);
             closeGatt();
             handler.postDelayed(this::processNext, 1500);
         });
     }
-
-    /**
-     * Итог всей очереди. Успех (allOk) — только если синхронизировались ВСЕ
-     * часы: okCount > 0 и ни одной ошибки. Частичный результат считается неудачей,
-     * чтобы воркер сделал ретрай и вибрация сыграла «бум-бум».
-     *
-     * Патч 30.11: статус уходит слушателю раньше результата. Раньше emitStatus
-     * постился в очередь, а onSyncResult звался сразу — воркер просыпался до
-     * статуса PARTIAL и записывал «частично» как «ошибку». Теперь onSyncResult
-     * тоже постится в очередь после emitStatus, порядок гарантирован.
-     */
     private void finishQueue() {
         handler.post(() -> {
             busy = false;
@@ -297,8 +263,6 @@ public class SyncEngine {
     }
 
     public void shutdown() { closeGatt(); }
-
-    // ---- GATT callbacks ----
 
     private final BluetoothGattCallback gattCb = new BluetoothGattCallback() {
         @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
@@ -363,8 +327,6 @@ public class SyncEngine {
         }
     };
 
-    // ---- write sequence (unchanged protocol) ----
-
     private void beginSyncWrites() {
         handler.post(() -> {
             if (macDone) return;
@@ -395,13 +357,8 @@ public class SyncEngine {
         if (!ok) failCurrent("writeCharacteristic returned false");
     }
 
-    // ---- protocol helpers ----
-
     private static byte[] timePayload() {
         long nowMs = System.currentTimeMillis();
-        // Компенсация задержки BLE: пакет идёт до часов сотни миллисекунд,
-        // поэтому отправляем время на полсекунды вперёд, чтобы часы не отставали.
-        // Если часы всё же стабильно отстают на 1 секунду — поменяйте 500 на 900.
         long adjustedMs = nowMs + 500;
         long utc = adjustedMs / 1000L;
         int offsetMin = TimeZone.getDefault().getOffset(nowMs) / 60000;
@@ -430,11 +387,8 @@ public class SyncEngine {
         return chunks;
     }
 
-    // ---- vibration ----
-
     @SuppressWarnings("deprecation")
     private void vibrate(long ms, int repeat) {
-        // Работает и из фона: вибрация не требует открытого экрана.
         try {
             Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             if (v == null || !v.hasVibrator()) return;
@@ -442,7 +396,6 @@ public class SyncEngine {
                 v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
                 return;
             }
-            // Двойной «бум-бум» с паузой
             long[] pattern = new long[1 + repeat * 2];
             for (int i = 0; i < repeat; i++) {
                 pattern[1 + i * 2] = ms;
@@ -451,8 +404,6 @@ public class SyncEngine {
             v.vibrate(VibrationEffect.createWaveform(pattern, -1));
         } catch (Exception ignored) {}
     }
-
-    // ---- misc ----
 
     @SuppressLint("MissingPermission")
     public static String safeName(BluetoothDevice d) {
@@ -480,4 +431,72 @@ public class SyncEngine {
         }
         return sb.toString();
     }
-}
+
+    // ==========================================================
+    // МЕТОД ДЛЯ ОТПРАВКИ ВИБРАЦИИ НА ЧАСЫ (ИЗОЛИРОВАННЫЙ)
+    // ==========================================================
+    @SuppressLint("MissingPermission")
+    public void sendVibeCommand(String mac, byte[] rawPayload) {
+        BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            emitLog("Vibe: Bluetooth is off");
+            return;
+        }
+        BluetoothDevice device;
+        try { device = adapter.getRemoteDevice(mac); } catch (IllegalArgumentException e) {
+            emitLog("Vibe: Bad MAC " + mac);
+            return;
+        }
+
+        emitLog("Vibe: Connecting to " + mac + " for command...");
+        
+        BluetoothGattCallback cb = new BluetoothGattCallback() {
+            @Override
+            public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    g.discoverServices();
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    emitLog("Vibe: Disconnected");
+                    try { g.close(); } catch (Exception ignored) {}
+                }
+            }
+
+            @Override
+            public void onServicesDiscovered(BluetoothGatt g, int status) {
+                BluetoothGattService svc = g.getService(SERVICE_UUID);
+                if (svc == null) {
+                    emitLog("Vibe: Service not found");
+                    g.disconnect();
+                    return;
+                }
+                BluetoothGattCharacteristic write = svc.getCharacteristic(PWX_WRITE_UUID);
+                if (write == null) write = svc.getCharacteristic(CLASSIC_WRITE_UUID);
+                if (write == null) {
+                    emitLog("Vibe: Write characteristic not found");
+                    g.disconnect();
+                    return;
+                }
+                
+                byte[] packet = frame(rawPayload);
+                List<byte[]> chunks = chunk20(packet);
+                
+                emitLog("Vibe: Sending command...");
+                for (byte[] chunk : chunks) {
+                    write.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                    write.setValue(chunk);
+                    boolean ok = g.writeCharacteristic(write);
+                    if (!ok) emitLog("Vibe: write failed");
+                    try { Thread.sleep(100); } catch (InterruptedException ignored) {}
+                }
+                
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    emitLog("Vibe: Command sent, disconnecting");
+                    try { g.disconnect(); } catch (Exception ignored) {}
+                }, 500);
+            }
+        };
+        
+        device.connectGatt(context, false, cb);
+    }
+                }
