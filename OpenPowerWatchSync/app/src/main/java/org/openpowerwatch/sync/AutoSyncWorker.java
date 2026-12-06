@@ -30,13 +30,6 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Background auto-sync.
- * Режим: синк на страховки 01:00 и 06:00; по восходу/закату — только вибро-отметка.
- * Вибрация теперь идёт через системное уведомление: канал с нашим паттерном,
- * проигрывает её сама система Android — фоновые ограничения прошивки её не глушат.
- * Если уведомления запрещены — честный откат на прямой вибромотор.
- */
 public class AutoSyncWorker extends Worker {
 
     private static final String WORK_NAME = "powerwatch-autosync";
@@ -46,12 +39,9 @@ public class AutoSyncWorker extends Worker {
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
     private static final String KEY_TYPE = "type";
 
-    /** Каналы отметок: отдельные для успеха и ошибки — у каждого свой паттерн. */
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
-    /** Успех: Д-К-К-К-Д (длинный, три коротких, длинный). */
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
-    /** Ошибка: три коротких. */
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
     private boolean lastOk;
@@ -68,40 +58,38 @@ public class AutoSyncWorker extends Worker {
         String kind = eventKind();
         // Вибро-отметка: по восходу/закату только вибрируем, часы не трогаем.
         if (kind.startsWith("sunvibe")) {
-    String label = kind.endsWith("sunrise") ? "восход"
-            : kind.endsWith("sunset") ? "закат" : "фоно-тест";
-    boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .getBoolean("vibrate_on_sync", true);
-    if (vibeOn) {
-        notifyMark(app, label, true);
-        
-        // ДОБАВЛЕНО: перебор команд вибрации
-Set<String> macs = SyncEngine.savedMacs(app);
-for (final String mac : macs) {
-    final SyncEngine engine = SyncEngine.get(app);
-    
-    // 1. Скрыть анимацию синка (84 41)
-    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-        engine.sendVibeCommand(mac, new byte[]{(byte) 0x84, 0x41});
-    }, 0);
-    
-    // 2. Старт синка активности (81 0F 00 81 10)
-    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x81, 0x10});
-    }, 2000);
-    
-    // 3. Старт синка бега (81 0F 00 80 10)
-    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x80, 0x10});
-    }, 4000);
-}
-        } 
-    } else {
-        LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
-    }
-    scheduleNextSunSync(app);
-    return Result.success();
+            String label = kind.endsWith("sunrise") ? "восход"
+                    : kind.endsWith("sunset") ? "закат" : "фоно-тест";
+            boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getBoolean("vibrate_on_sync", true);
+            if (vibeOn) {
+                notifyMark(app, label, true);
+                
+                // ДОБАВЛЕНО: перебор команд вибрации
+                Set<String> macs = SyncEngine.savedMacs(app);
+                for (final String mac : macs) {
+                    final SyncEngine engine = SyncEngine.get(app);
+                    
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        engine.sendVibeCommand(mac, new byte[]{(byte) 0x84, 0x41});
+                    }, 0);
+                    
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x81, 0x10});
+                    }, 2000);
+                    
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        engine.sendVibeCommand(mac, new byte[]{(byte) 0x81, 0x0F, 0x00, (byte) 0x80, 0x10});
+                    }, 4000);
+                }
+                
+            } else {
+                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
+            }
+            scheduleNextSunSync(app);
+            return Result.success();
         }
+        
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
@@ -120,7 +108,6 @@ for (final String mac : macs) {
         LogStore.add(app, "Автосинк (" + kind + "): результат — "
                 + ("ok".equals(state) ? "успех"
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
-        // Страховки 01:00 и 06:00 всегда тихие: журнал всё запишет.
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
         if (enabled && !kind.startsWith("страховка")) {
@@ -129,7 +116,6 @@ for (final String mac : macs) {
         return r;
     }
 
-    /** Какое событие мы отрабатываем: метка из данных задачи, при отсутствии — оценка по времени суток. */
     private String eventKind() {
         String t = getInputData().getString(KEY_TYPE);
         if (t != null) return t;
@@ -186,7 +172,6 @@ for (final String mac : macs) {
         return Result.retry();
     }
 
-    /** Если после таймаута наш слушатель всё ещё висит на движке — снимаем его. */
     private static void unwindListener(Context app) {
         try {
             SyncEngine engine = SyncEngine.get(app);
@@ -197,9 +182,6 @@ for (final String mac : macs) {
         } catch (Exception ignored) {}
     }
 
-    /**
-     * Слушатель движка для фонового прогона.
-     */
     static final class AutoListener implements SyncEngine.Listener {
         private final SyncEngine engine;
         private final SyncEngine.Listener prev;
@@ -261,11 +243,6 @@ for (final String mac : macs) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
-    /**
-     * Вибро-отметка через системное уведомление: канал с нашим паттерном,
-     * вибрацию проигрывает сама система — прошивке труднее её заглушить.
-     * Если уведомления запрещены — честный откат на прямой вибромотор.
-     */
     public static void notifyMark(Context ctx, String label, boolean ok) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -309,12 +286,10 @@ for (final String mac : macs) {
         }
     }
 
-    /** Прямая вибрация по типу события (используется кнопкой «Тест ошибки» на экране). */
     public static void vibrateByType(Context ctx, String type, boolean ok) {
         if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
     }
 
-    /** Тест фонового пути: та же задача воркера через 60 секунд, отдельное имя. */
     public static void testBackgroundVibe(Context context) {
         Data data = new Data.Builder().putString(KEY_TYPE, "sunvibe тест").build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
@@ -326,7 +301,6 @@ for (final String mac : macs) {
         LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
     }
 
-    /** Ставит одноразовую отметку на ближайший восход или закат. */
     public static void scheduleNextSunSync(Context context) {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
@@ -357,7 +331,6 @@ for (final String mac : macs) {
         return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
     }
 
-    /** Страховки 01:00 и 06:00 + ближайший солнечный якорь. */
     public static void schedule(Context context, long intervalHours) {
         WorkManager wm = WorkManager.getInstance(context);
         wm.cancelUniqueWork(WORK_NAME);
@@ -407,5 +380,4 @@ for (final String mac : macs) {
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-}
-}
+        }
