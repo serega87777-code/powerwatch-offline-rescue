@@ -391,5 +391,14 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(MORNING_WORK_NAME);
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
+    }   
+
+            private static String nextEventType() {
+        long now = System.currentTimeMillis();
+        long next = SunTimes.nextEvent(now);
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(next == -1 ? now : next);
+        return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
+        
     }
 }
