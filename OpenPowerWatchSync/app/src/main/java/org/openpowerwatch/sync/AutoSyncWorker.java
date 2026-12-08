@@ -57,25 +57,28 @@ public class AutoSyncWorker extends Worker {
     public Result doWork() {
         Context app = getApplicationContext();
         String kind = eventKind();
-        
-        // Получаем точное время, на которое была поставлена задача
+
         long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
 
-        // Вибро-отметка: по восходу/закату только вибрируем, часы не трогаем.
+        // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
             boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getBoolean("vibrate_on_sync", true);
             if (vibeOn) {
-                notifyMark(app, label, true, scheduledTime);
+                LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
+                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                Result r = syncAll();
+                scheduleNextSunSync(app);
+                return r;
             } else {
                 LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
+                scheduleNextSunSync(app);
+                return Result.success();
             }
-            scheduleNextSunSync(app);
-            return Result.success();
         }
-        
+
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
@@ -234,10 +237,10 @@ public class AutoSyncWorker extends Worker {
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         long[] pattern = ok ? PAT_OK : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
-        
+
         String title;
         String text;
-        
+
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(eventTime);
         int hour = cal.get(Calendar.HOUR_OF_DAY);
@@ -249,7 +252,7 @@ public class AutoSyncWorker extends Worker {
             text = "Встречаем новый день вместе с солнцем";
         } else if (label.equals("закат")) {
             title = "Время захода " + timeStr;
-            text = "Солнце уходит спать 🌇";
+            text = "Солнце уходит спать";
         } else {
             title = "Отметка: " + label;
             text = "Вибрацию проигрывает система";
@@ -320,12 +323,12 @@ public class AutoSyncWorker extends Worker {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
         String type = "sunvibe " + (cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset");
-        
+
         Data data = new Data.Builder()
                 .putString(KEY_TYPE, type)
                 .putLong(KEY_TIME, next)
                 .build();
-                
+
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInitialDelay(next - now, TimeUnit.MILLISECONDS)
                 .setInputData(data)
@@ -335,14 +338,6 @@ public class AutoSyncWorker extends Worker {
         String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(next));
         LogStore.add(context, "Следующая вибро-отметка: "
                 + (type.endsWith("sunrise") ? "восход" : "закат") + " в " + when);
-    }
-
-    private static String nextEventType() {
-        long now = System.currentTimeMillis();
-        long next = SunTimes.nextEvent(now);
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(next == -1 ? now : next);
-        return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
     }
 
     public static void schedule(Context context, long intervalHours) {
@@ -397,4 +392,4 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(SUN_WORK_NAME);
         LogStore.add(context, "Автосинк выключен");
     }
-                     }
+}

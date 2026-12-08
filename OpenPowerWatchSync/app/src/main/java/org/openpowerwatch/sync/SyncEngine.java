@@ -73,6 +73,7 @@ public class SyncEngine {
     private final Queue<byte[]> pendingWrites = new ArrayDeque<>();
     private final List<byte[]> pendingChunks = new ArrayList<>();
     private final Queue<String> macQueue = new ArrayDeque<>();
+    private volatile byte[] queuedVibePayload = null;
     private final Map<String, BluetoothDevice> found = new LinkedHashMap<>();
 
     private BluetoothGatt gatt;
@@ -157,6 +158,10 @@ public class SyncEngine {
     public void clearQueue() { macQueue.clear(); }
     public void queueMac(String mac) {
         if (mac != null && mac.trim().length() == 17) macQueue.add(mac.trim().toUpperCase(Locale.US));
+    }
+
+    public synchronized void queueVibe(byte[] payload) {
+        queuedVibePayload = payload;
     }
 
     public void startQueue(boolean auto) {
@@ -333,6 +338,12 @@ public class SyncEngine {
             pendingWrites.clear();
             pendingWrites.add(frame(timePayload()));
             pendingWrites.add(frame(new byte[] {(byte)0x84, 0x21}));
+            byte[] vibe = queuedVibePayload;
+            if (vibe != null) {
+                pendingWrites.add(frame(vibe));
+                queuedVibePayload = null;
+                emitLog("Queued VIBE");
+            }
             pendingWrites.add(frame(new byte[] {(byte)0x81, 0x0F, 0x05, 0x00, (byte)0x82}));
             emitLog("Queued time + save + SOFF");
             emitStatus("Syncing " + currentMac + " ...");
@@ -431,72 +442,4 @@ public class SyncEngine {
         }
         return sb.toString();
     }
-
-    // ==========================================================
-    // МЕТОД ДЛЯ ОТПРАВКИ ВИБРАЦИИ НА ЧАСЫ (ИЗОЛИРОВАННЫЙ)
-    // ==========================================================
-    @SuppressLint("MissingPermission")
-    public void sendVibeCommand(String mac, byte[] rawPayload) {
-        BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
-        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
-        if (adapter == null || !adapter.isEnabled()) {
-            emitLog("Vibe: Bluetooth is off");
-            return;
-        }
-        BluetoothDevice device;
-        try { device = adapter.getRemoteDevice(mac); } catch (IllegalArgumentException e) {
-            emitLog("Vibe: Bad MAC " + mac);
-            return;
-        }
-
-        emitLog("Vibe: Connecting to " + mac + " for command...");
-        
-        BluetoothGattCallback cb = new BluetoothGattCallback() {
-            @Override
-            public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
-                if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    g.discoverServices();
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    emitLog("Vibe: Disconnected");
-                    try { g.close(); } catch (Exception ignored) {}
-                }
-            }
-
-            @Override
-            public void onServicesDiscovered(BluetoothGatt g, int status) {
-                BluetoothGattService svc = g.getService(SERVICE_UUID);
-                if (svc == null) {
-                    emitLog("Vibe: Service not found");
-                    g.disconnect();
-                    return;
-                }
-                BluetoothGattCharacteristic write = svc.getCharacteristic(PWX_WRITE_UUID);
-                if (write == null) write = svc.getCharacteristic(CLASSIC_WRITE_UUID);
-                if (write == null) {
-                    emitLog("Vibe: Write characteristic not found");
-                    g.disconnect();
-                    return;
-                }
-                
-                byte[] packet = frame(rawPayload);
-                List<byte[]> chunks = chunk20(packet);
-                
-                emitLog("Vibe: Sending command...");
-                for (byte[] chunk : chunks) {
-                    write.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                    write.setValue(chunk);
-                    boolean ok = g.writeCharacteristic(write);
-                    if (!ok) emitLog("Vibe: write failed");
-                    try { Thread.sleep(100); } catch (InterruptedException ignored) {}
-                }
-                
-                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    emitLog("Vibe: Command sent, disconnecting");
-                    try { g.disconnect(); } catch (Exception ignored) {}
-                }, 500);
-            }
-        };
-        
-        device.connectGatt(context, false, cb);
-    }
-                }
+}
