@@ -61,6 +61,10 @@ public class SyncEngine {
     private static final String KEY_MACS = "sync_macs";
     private static SyncEngine instance;
 
+    // Настройки вибро-звонка: сколько импульсов и пауза между ними (мс)
+    private static final long VIBE_PAUSE_MS = 250;
+    private static final byte[] VIBE_PAUSE = new byte[0];
+
     public static synchronized SyncEngine get(Context context) {
         if (instance == null) instance = new SyncEngine(context.getApplicationContext());
         return instance;
@@ -163,7 +167,7 @@ public class SyncEngine {
     }
 
     public synchronized void queueVibe(byte[] payload) {
-        queueVibe(payload, 3);
+        queueVibe(payload, 5);
     }
 
     public synchronized void queueVibe(byte[] payload, int times) {
@@ -350,9 +354,10 @@ public class SyncEngine {
             byte[] vibe = queuedVibePayload;
             if (vibe != null) {
                 for (int i = 0; i < vibeRepeat; i++) {
+                    if (i > 0) pendingWrites.add(VIBE_PAUSE);
                     pendingWrites.add(frame(vibe));
                 }
-                emitLog("Queued VIBE x" + vibeRepeat);
+                emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + VIBE_PAUSE_MS + " мс)");
             }
             emitLog("Queued time + save + SOFF");
             emitStatus("Syncing " + currentMac + " ...");
@@ -366,6 +371,11 @@ public class SyncEngine {
         if (pendingChunks.isEmpty()) {
             byte[] next = pendingWrites.poll();
             if (next == null) { completeCurrent(); return; }
+            if (next.length == 0) {
+                emitLog("Vibe pause " + VIBE_PAUSE_MS + " ms");
+                handler.postDelayed(this::drainNext, VIBE_PAUSE_MS);
+                return;
+            }
             pendingChunks.addAll(chunk20(next));
         }
         byte[] chunk = pendingChunks.remove(0);
