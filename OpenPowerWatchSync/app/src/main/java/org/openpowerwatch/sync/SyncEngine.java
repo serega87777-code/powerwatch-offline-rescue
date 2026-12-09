@@ -62,7 +62,7 @@ public class SyncEngine {
     private static SyncEngine instance;
 
     // Настройки вибро-звонка: сколько импульсов и пауза между ними (мс)
-    private static final long VIBE_PAUSE_MS = 250;
+    private static final long VIBE_PAUSE_MS = 550;
     private static final byte[] VIBE_PAUSE = new byte[0];
 
     public static synchronized SyncEngine get(Context context) {
@@ -167,7 +167,7 @@ public class SyncEngine {
     }
 
     public synchronized void queueVibe(byte[] payload) {
-        queueVibe(payload, 10);
+        queueVibe(payload, 15);
     }
 
     public synchronized void queueVibe(byte[] payload, int times) {
