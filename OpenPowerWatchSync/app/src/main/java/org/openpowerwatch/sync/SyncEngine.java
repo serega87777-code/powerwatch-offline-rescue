@@ -167,7 +167,7 @@ public class SyncEngine {
     }
 
     public synchronized void queueVibe(byte[] payload) {
-        queueVibe(payload, 5);
+        queueVibe(payload, 10);
     }
 
     public synchronized void queueVibe(byte[] payload, int times) {
