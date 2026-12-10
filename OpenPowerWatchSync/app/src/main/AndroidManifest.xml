@@ -13,6 +13,9 @@
     <!-- ДОБАВЛЕНО для фонового сервиса -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- ДОБАВЛЕНО: точные будильники для вибро-отметок восход/закат (минута в минуту) -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
@@ -33,6 +36,11 @@
         <service
             android:name=".ForegroundService"
             android:foregroundServiceType="dataSync"
+            android:exported="false" />
+
+        <!-- ДОБАВЛЕНО: приёмник точного будильника (вложенный класс AutoSyncWorker) -->
+        <receiver
+            android:name=".AutoSyncWorker$SunAlarmReceiver"
             android:exported="false" />
 
     </application>
