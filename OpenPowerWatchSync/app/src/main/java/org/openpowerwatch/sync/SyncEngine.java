@@ -58,6 +58,9 @@ public class SyncEngine {
             (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xA9, 0x4C, (byte) 0xA7, 0x21
     };
 
+    // Циферблаты: 84 01 20 00 = DEFAULT, 84 01 20 01 = STRIPPED, 84 01 20 02 = SPLIT
+    private static final byte[] FACE_SPLIT = new byte[] {(byte)0x84, 0x01, 0x20, 0x02};
+
     private static final String KEY_MACS = "sync_macs";
     private static SyncEngine instance;
 
@@ -349,6 +352,8 @@ public class SyncEngine {
             if (macDone) return;
             pendingWrites.clear();
             pendingWrites.add(frame(timePayload()));
+            // Циферблат SPLIT — до Save, как в отработанном nRF-макросе
+            pendingWrites.add(frame(FACE_SPLIT));
             pendingWrites.add(frame(new byte[] {(byte)0x84, 0x21}));
             pendingWrites.add(frame(new byte[] {(byte)0x81, 0x0F, 0x05, 0x00, (byte)0x82}));
             byte[] vibe = queuedVibePayload;
@@ -359,7 +364,7 @@ public class SyncEngine {
                 }
                 emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + VIBE_PAUSE_MS + " мс)");
             }
-            emitLog("Queued time + save + SOFF");
+            emitLog("Queued time + face SPLIT + save + SOFF");
             emitStatus("Syncing " + currentMac + " ...");
             drainNext();
         });
