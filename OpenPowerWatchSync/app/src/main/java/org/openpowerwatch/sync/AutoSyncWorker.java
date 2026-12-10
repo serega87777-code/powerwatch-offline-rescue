@@ -1,11 +1,15 @@
 package org.openpowerwatch.sync;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +43,7 @@ public class AutoSyncWorker extends Worker {
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
     private static final String KEY_TYPE = "type";
     private static final String KEY_TIME = "scheduled_time";
+    private static final int SUN_ALARM_REQ = 1001;
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
@@ -61,6 +66,8 @@ public class AutoSyncWorker extends Worker {
         long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
+        // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
+        // Основной путь теперь: точный будильник SunAlarmReceiver -> notifyMark + разовый синк.
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
@@ -97,9 +104,12 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(app, "Автосинк (" + kind + "): результат — "
                 + ("ok".equals(state) ? "успех"
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
+        // Уведомление в конце прогона — только для фоно-теста.
+        // Для реальных восходов/закатов вибро-отметку шлёт точный будильник (SunAlarmReceiver),
+        // чтобы не вибрировать дважды и не сдвигать отметку на минуты синка.
         boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("vibrate_on_sync", true);
-        if (enabled && !kind.startsWith("страховка")) {
+        if (enabled && kind.startsWith("sunvibe")) {
             notifyMark(app, kind, lastOk || partialSeen[0], System.currentTimeMillis());
         }
         return r;
@@ -313,31 +323,97 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
     }
 
+    // ================== ТОЧНЫЕ БУДИЛЬНИКИ (AlarmManager) ==================
+    // Вибро-отметки восход/закат теперь срабатывают минута в минуту:
+    // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события,
+    // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
+    // Сам синк остаётся в WorkManager — ему точность не критична.
+
+    /** Приёмник точного будильника: вибро-отметка + синк + планирование следующего события. */
+    public static final class SunAlarmReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Context app = context.getApplicationContext();
+            android.content.SharedPreferences sp =
+                    app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+            if (!sp.getBoolean("autosync", false)) {
+                LogStore.add(app, "Будильник: автосинк выключен, отметка пропущена");
+                return;
+            }
+            long eventTime = intent.getLongExtra(KEY_TIME, System.currentTimeMillis());
+            Calendar cal = Calendar.getInstance();
+            cal.setTimeInMillis(eventTime);
+            String label = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "восход" : "закат";
+
+            boolean vibeOn = sp.getBoolean("vibrate_on_sync", true);
+            if (vibeOn) {
+                LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
+                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                notifyMark(app, label, true, eventTime);
+            } else {
+                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
+            }
+
+            // Синк — через WorkManager: переживёт Doze и не тормозит приёмник.
+            try {
+                Data data = new Data.Builder()
+                        .putString(KEY_TYPE, label.equals("восход") ? "sunrise" : "sunset")
+                        .putLong(KEY_TIME, eventTime)
+                        .build();
+                WorkManager.getInstance(app).enqueue(
+                        new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
+                                .setInputData(data).build());
+            } catch (Exception e) {
+                LogStore.add(app, "Будильник: не удалось поставить синк в очередь");
+            }
+
+            scheduleNextSunAlarm(app);
+        }
+    }
+
+    private static PendingIntent sunPendingIntent(Context context, long eventTime) {
+        Intent i = new Intent(context, SunAlarmReceiver.class).putExtra(KEY_TIME, eventTime);
+        return PendingIntent.getBroadcast(context, SUN_ALARM_REQ, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     public static void scheduleNextSunSync(Context context) {
+        scheduleNextSunAlarm(context);
+    }
+
+    public static void scheduleNextSunAlarm(Context context) {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
         if (next == -1) {
-            LogStore.add(context, "Автосинк: не удалось рассчитать восход/закат");
+            LogStore.add(context, "Будильник: не удалось рассчитать восход/закат");
             return;
         }
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = sunPendingIntent(context, next);
+
+        boolean exact = true;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try { exact = am.canScheduleExactAlarms(); } catch (Exception e) { exact = false; }
+        }
+        try {
+            if (exact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+            }
+        } catch (SecurityException e) {
+            exact = false;
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+        }
+
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
-        String type = "sunvibe " + (cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset");
-
-        Data data = new Data.Builder()
-                .putString(KEY_TYPE, type)
-                .putLong(KEY_TIME, next)
-                .build();
-
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
-                .setInitialDelay(next - now, TimeUnit.MILLISECONDS)
-                .setInputData(data)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
-                .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(SUN_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
+        String label = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "восход" : "закат";
         String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(next));
-        LogStore.add(context, "Следующая вибро-отметка: "
-                + (type.endsWith("sunrise") ? "восход" : "закат") + " в " + when);
+        LogStore.add(context, "Следующая вибро-отметка: " + label + " в " + when
+                + (exact ? " (точный будильник)"
+                         : " (неточный — разрешите точные будильники в настройках приложения)"));
     }
 
     public static void schedule(Context context, long intervalHours) {
@@ -345,7 +421,7 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(WORK_NAME);
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
-        scheduleNextSunSync(context);
+        scheduleNextSunAlarm(context);
         LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату");
     }
 
@@ -390,15 +466,18 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(NIGHT_WORK_NAME);
         wm.cancelUniqueWork(MORNING_WORK_NAME);
         wm.cancelUniqueWork(SUN_WORK_NAME);
+        try {
+            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) am.cancel(sunPendingIntent(context, System.currentTimeMillis()));
+        } catch (Exception ignored) {}
         LogStore.add(context, "Автосинк выключен");
-    }   
+    }
 
-            private static String nextEventType() {
+    private static String nextEventType() {
         long now = System.currentTimeMillis();
         long next = SunTimes.nextEvent(now);
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next == -1 ? now : next);
         return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
-        
     }
 }
