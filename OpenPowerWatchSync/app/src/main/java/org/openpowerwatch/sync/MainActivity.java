@@ -74,9 +74,8 @@ public class MainActivity extends Activity {
     private Button importButton;
     private Button copyLogButton;
     private Button testBgVibe;
-    private boolean testsVisible = false;
-
     private Button[] faceButtons;
+    private boolean testsVisible = false;
 
     private final Handler uiTick = new Handler(Looper.getMainLooper());
     private final Runnable tickRunner = new Runnable() {
@@ -200,16 +199,6 @@ public class MainActivity extends Activity {
         return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
     }
 
-    private void refreshFaceButtons() {
-        if (faceButtons == null) return;
-        int p = palette();
-        int active = SyncEngine.faceIndex(this);
-        for (int i = 0; i < faceButtons.length; i++) {
-            faceButtons[i].setBackgroundTintList(ColorStateList.valueOf(
-                    i == active ? C[p][OK] : C[p][BTN]));
-        }
-    }
-
     private void refreshDevices() {
         if (devicesView == null) return;
         Set<String> macs = SyncEngine.savedMacs(this);
@@ -221,6 +210,8 @@ public class MainActivity extends Activity {
         boolean busy = engine != null && engine.isBusy();
         for (String m : macs) {
             sb.append("\n• ").append(m);
+            int f = SyncEngine.faceIndexFor(this, m);
+            if (f >= 0) sb.append("  → ").append(SyncEngine.faceName(f)).append(" (персональный)");
             if (busy && m.equals(currentMac)) sb.append("  ← подключено сейчас");
         }
         devicesView.setText(sb.toString());
@@ -351,32 +342,29 @@ public class MainActivity extends Activity {
         syncAllButton.setOnClickListener(v -> syncAll());
         root.addView(syncAllButton);
 
-        // --- Выбор циферблата ---
-        TextView faceLabel = new TextView(this);
-        faceLabel.setText("Циферблат часов:");
-        faceLabel.setTextSize(15);
-        faceLabel.setTextColor(text);
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-2, -2);
-        flp.topMargin = dp(10);
-        faceLabel.setLayoutParams(flp);
-        root.addView(faceLabel);
+        // --- ЦИФЕРБЛАТ ЧАСОВ (общий выбор) ---
+        TextView faceTitle = new TextView(this);
+        faceTitle.setText("Циферблат часов:");
+        faceTitle.setTextSize(15);
+        faceTitle.setTextColor(text);
+        root.addView(faceTitle);
 
-        faceButtons = new Button[] {
-                styledButton("Циферблат: DEFAULT", btn, text),
-                styledButton("Циферблат: SPLIT", btn, text),
-                styledButton("Циферблат: STRIPPED", btn, text)
-        };
-        for (int i = 0; i < faceButtons.length; i++) {
+        faceButtons = new Button[3];
+        for (int i = 0; i < 3; i++) {
             final int idx = i;
+            faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
             faceButtons[i].setOnClickListener(v -> {
-                SyncEngine.setFaceIndex(this, idx);
+                getPrefs().edit().putInt("face_index", idx).apply();
                 refreshFaceButtons();
-                log("Циферблат выбран: " + SyncEngine.FACE_NAMES[idx] + " (применится при следующем синке)");
-                setStatus("Циферблат: " + SyncEngine.FACE_NAMES[idx]);
+                log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
             });
             root.addView(faceButtons[i]);
         }
         refreshFaceButtons();
+
+        Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
+        assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
+        root.addView(assignFaceButton);
 
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
@@ -496,6 +484,48 @@ public class MainActivity extends Activity {
         refreshAutoStatus();
     }
 
+    private void refreshFaceButtons() {
+        if (faceButtons == null) return;
+        int active = getPrefs().getInt("face_index", 1);
+        int p = palette();
+        for (int i = 0; i < faceButtons.length; i++) {
+            if (faceButtons[i] == null) continue;
+            faceButtons[i].setBackgroundTintList(ColorStateList.valueOf(
+                    i == active ? C[p][OK] : C[p][BTN]));
+        }
+    }
+
+    private void showFaceAssignDialog() {
+        Set<String> macs = SyncEngine.savedMacs(this);
+        if (macs.isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
+        final List<String> list = new ArrayList<>(macs);
+        ArrayAdapter<String> arr = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, list);
+        new AlertDialog.Builder(this)
+                .setTitle("Часы: назначить циферблат")
+                .setAdapter(arr, (d, which) -> showFacePickDialog(list.get(which)))
+                .show();
+    }
+
+    private void showFacePickDialog(final String mac) {
+        String[] names = { "DEFAULT", "SPLIT", "STRIPPED", "Сбросить на общий" };
+        int cur = SyncEngine.faceIndexFor(this, mac);
+        String title = "Циферблат для " + mac + "\nСейчас: "
+                + (cur >= 0 ? SyncEngine.faceName(cur) + " (персональный)" : "общий");
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(names, (d, which) -> {
+                    if (which < 3) {
+                        SyncEngine.setFaceFor(this, mac, which);
+                        log("Назначено " + mac + ": " + names[which] + " (персональный)");
+                    } else {
+                        SyncEngine.clearFaceFor(this, mac);
+                        log("Сброшено " + mac + ": будет использоваться общий циферблат");
+                    }
+                    refreshDevices();
+                })
+                .show();
+    }
+
     private Button styledButton(String label, int bgColor, int textColor) {
         Button b = new Button(this);
         b.setText(label);
@@ -580,7 +610,11 @@ public class MainActivity extends Activity {
             prefs.put("autosync", getPrefs().getBoolean("autosync", false));
             prefs.put("vibrate_on_sync", getPrefs().getBoolean("vibrate_on_sync", true));
             prefs.put("show_countdown", getPrefs().getBoolean("show_countdown", true));
-            prefs.put("face_index", SyncEngine.faceIndex(this));
+            prefs.put("face_index", getPrefs().getInt("face_index", 1));
+            for (String m : SyncEngine.savedMacs(this)) {
+                int f = SyncEngine.faceIndexFor(this, m);
+                if (f >= 0) prefs.put("face_" + m, f);
+            }
             String lastMac = getPrefs().getString("last_mac", "");
             if (!lastMac.isEmpty()) prefs.put("last_mac", lastMac);
             root.put("prefs", prefs);
@@ -589,8 +623,7 @@ public class MainActivity extends Activity {
             if (out == null) { fail("Не удалось открыть файл для записи"); return; }
             out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
             out.close();
-            log("Бэкап сохранён: " + macs.length() + " час(ов), автосинк=" + getPrefs().getBoolean("autosync", false)
-                    + ", циферблат=" + SyncEngine.FACE_NAMES[SyncEngine.faceIndex(this)]);
+            log("Бэкап сохранён: " + macs.length() + " час(ов), автосинк=" + getPrefs().getBoolean("autosync", false));
             setStatus("Бэкап сохранён");
         } catch (Exception e) {
             fail("Ошибка записи бэкапа: " + e.getMessage());
@@ -623,19 +656,20 @@ public class MainActivity extends Activity {
                 if (prefs.has("autosync")) ed.putBoolean("autosync", prefs.optBoolean("autosync", false));
                 if (prefs.has("vibrate_on_sync")) ed.putBoolean("vibrate_on_sync", prefs.optBoolean("vibrate_on_sync", true));
                 if (prefs.has("show_countdown")) ed.putBoolean("show_countdown", prefs.optBoolean("show_countdown", true));
+                if (prefs.has("face_index")) ed.putInt("face_index", prefs.optInt("face_index", 1));
                 if (prefs.has("last_mac")) ed.putString("last_mac", prefs.optString("last_mac", ""));
                 ed.apply();
-                if (prefs.has("face_index")) {
-                    SyncEngine.setFaceIndex(this, prefs.optInt("face_index", SyncEngine.FACE_SPLIT));
-                    refreshFaceButtons();
+                for (String m : SyncEngine.savedMacs(this)) {
+                    if (prefs.has("face_" + m)) SyncEngine.setFaceFor(this, m, prefs.optInt("face_" + m, 1));
                 }
             }
             macInput.setText(getPrefs().getString("last_mac", ""));
             buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
             autoBox.setChecked(getPrefs().getBoolean("autosync", false));
+            refreshFaceButtons();
+            refreshDevices();
 
-            log("Настройки восстановлены: " + count + " час(ов), автосинк=" + getPrefs().getBoolean("autosync", false)
-                    + ", циферблат=" + SyncEngine.FACE_NAMES[SyncEngine.faceIndex(this)]);
+            log("Настройки восстановлены: " + count + " час(ов), автосинк=" + getPrefs().getBoolean("autosync", false));
             setStatus("Восстановлено");
         } catch (Exception e) {
             fail("Ошибка чтения бэкапа: " + e.getMessage());

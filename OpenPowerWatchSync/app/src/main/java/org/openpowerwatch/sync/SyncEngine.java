@@ -58,24 +58,9 @@ public class SyncEngine {
             (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xA9, 0x4C, (byte) 0xA7, 0x21
     };
 
-    // --- Циферблаты: выбор хранится в настройках, применяется при каждом синке ---
-    // Кадр: 84 01 20 <байт>. Прошивка принимает: 00 = DEFAULT, 02 = SPLIT, 01 = STRIPPED
+    // Циферблаты: 84 01 20 00 = DEFAULT, 84 01 20 01 = STRIPPED, 84 01 20 02 = SPLIT
     public static final String[] FACE_NAMES = { "DEFAULT", "SPLIT", "STRIPPED" };
-    public static final int FACE_DEFAULT = 0;
-    public static final int FACE_SPLIT = 1;
-    public static final int FACE_STRIPPED = 2;
-    private static final int[] FACE_BYTES = { 0x00, 0x02, 0x01 };
-
-    public static int faceIndex(Context c) {
-        int i = prefs(c).getInt("face_index", FACE_SPLIT);
-        if (i < 0 || i >= FACE_NAMES.length) return FACE_SPLIT;
-        return i;
-    }
-
-    public static void setFaceIndex(Context c, int i) {
-        if (i < 0 || i >= FACE_NAMES.length) return;
-        prefs(c).edit().putInt("face_index", i).apply();
-    }
+    private static final byte[] FACE_BYTES = { 0x00, 0x02, 0x01 };
 
     private static final String KEY_MACS = "sync_macs";
     private static SyncEngine instance;
@@ -138,6 +123,37 @@ public class SyncEngine {
     }
 
     public static void clearSavedMacs(Context c) { prefs(c).edit().remove(KEY_MACS).apply(); }
+
+    // ---- Циферблаты: общая настройка и персональная по MAC ----
+    public static int globalFaceIndex(Context c) { return prefs(c).getInt("face_index", 1); }
+
+    public static void setGlobalFace(Context c, int idx) {
+        if (idx < 0 || idx >= FACE_NAMES.length) return;
+        prefs(c).edit().putInt("face_index", idx).apply();
+    }
+
+    public static int faceIndexFor(Context c, String mac) {
+        if (mac != null && mac.trim().length() == 17) {
+            int v = prefs(c).getInt("face_" + mac.trim().toUpperCase(Locale.US), -1);
+            if (v >= 0 && v < FACE_NAMES.length) return v;
+        }
+        return globalFaceIndex(c);
+    }
+
+    public static void setFaceFor(Context c, String mac, int idx) {
+        if (mac == null || mac.trim().length() != 17) return;
+        if (idx < 0 || idx >= FACE_NAMES.length) return;
+        prefs(c).edit().putInt("face_" + mac.trim().toUpperCase(Locale.US), idx).apply();
+    }
+
+    public static void clearFaceFor(Context c, String mac) {
+        if (mac == null || mac.trim().length() != 17) return;
+        prefs(c).edit().remove("face_" + mac.trim().toUpperCase(Locale.US)).apply();
+    }
+
+    public static String faceName(int idx) {
+        return (idx >= 0 && idx < FACE_NAMES.length) ? FACE_NAMES[idx] : FACE_NAMES[0];
+    }
 
     private void emitStatus(final String s) {
         handler.post(() -> { Listener l = listener; if (l != null) l.onStatus(s); });
@@ -368,10 +384,12 @@ public class SyncEngine {
             if (macDone) return;
             pendingWrites.clear();
             pendingWrites.add(frame(timePayload()));
-            int fi = faceIndex(context);
-            pendingWrites.add(frame(new byte[] { (byte)0x84, 0x01, 0x20, (byte)FACE_BYTES[fi] }));
-            pendingWrites.add(frame(new byte[] { (byte)0x84, 0x21 }));
-            pendingWrites.add(frame(new byte[] { (byte)0x81, 0x0F, 0x05, 0x00, (byte)0x82 }));
+            // Циферблат: персональная настройка этого MAC, иначе общая
+            int fi = faceIndexFor(context, currentMac);
+            byte fb = FACE_BYTES[Math.max(0, Math.min(FACE_BYTES.length - 1, fi))];
+            pendingWrites.add(frame(new byte[] {(byte)0x84, 0x01, 0x20, fb}));
+            pendingWrites.add(frame(new byte[] {(byte)0x84, 0x21}));
+            pendingWrites.add(frame(new byte[] {(byte)0x81, 0x0F, 0x05, 0x00, (byte)0x82}));
             byte[] vibe = queuedVibePayload;
             if (vibe != null) {
                 for (int i = 0; i < vibeRepeat; i++) {
@@ -380,7 +398,7 @@ public class SyncEngine {
                 }
                 emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + VIBE_PAUSE_MS + " мс)");
             }
-            emitLog("Queued time + face " + FACE_NAMES[fi] + " + save + SOFF");
+            emitLog("Queued time + face " + faceName(fi) + " (" + currentMac + ") + save + SOFF");
             emitStatus("Syncing " + currentMac + " ...");
             drainNext();
         });
