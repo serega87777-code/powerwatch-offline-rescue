@@ -9,14 +9,17 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    
-    <!-- ДОБАВЛЕНО для фонового сервиса -->
+
+    <!-- Фоновый сервис -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- ДОБАВЛЕНО: точные будильники для вибро-отметок восход/закат (минута в минуту) -->
+    <!-- ДОБАВЛЕНО: точные будильники для вибро-отметок восход/закат -->
+    <!-- SCHEDULE_EXACT_ALARM: Android 12+, тумблер появится в настройках -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    
+    <!-- USE_EXACT_ALARM: Android 13+, выдаётся автоматически, тумблер не нужен -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
     <application 
@@ -32,15 +35,15 @@
             </intent-filter>
         </activity>
 
-        <!-- ДОБАВЛЕНО: Регистрация нашего фонового сервиса -->
+        <!-- Фоновый сервис -->
         <service
             android:name=".ForegroundService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
-        <!-- ДОБАВЛЕНО: приёмник точного будильника (вложенный класс AutoSyncWorker) -->
+        <!-- ДОБАВЛЕНО: приёмник точных будильников восход/закат -->
         <receiver
-            android:name=".AutoSyncWorker$SunAlarmReceiver"
+            android:name="org.openpowerwatch.sync.AutoSyncWorker$SunAlarmReceiver"
             android:exported="false" />
 
     </application>
