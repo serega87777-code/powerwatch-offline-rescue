@@ -766,8 +766,6 @@ public class SyncEngine {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                  gg = g.
                  g.discoverServices();
-
-
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("CLEAR: отключились");
                     try { g.close(); } catch (Exception ignored) {}
