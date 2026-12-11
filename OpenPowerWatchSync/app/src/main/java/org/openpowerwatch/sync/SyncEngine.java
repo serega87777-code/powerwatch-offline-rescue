@@ -53,7 +53,7 @@ public class SyncEngine {
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     // Стандартная служба батареи BLE (0x180F / 0x2A19). У PowerWatch её нет —
-    // тогда заряд ищем среди читаемых характеристик штатной службы (probe).
+    // заряд ищем читаемыми характеристиками всех служб + протокольными запросами.
     private static final UUID BATT_SERVICE_UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID BATT_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
 
@@ -67,12 +67,25 @@ public class SyncEngine {
     public static final String[] FACE_NAMES = { "DEFAULT", "SPLIT", "STRIPPED" };
     private static final byte[] FACE_BYTES = { 0x00, 0x02, 0x01 };
 
+    // Кандидаты на "запрос статуса/заряда". Отправляются ТОЛЬКО при ручном синке.
+    private static final byte[][] QUERY_PROBES = {
+            {(byte)0x84, 0x02},
+            {(byte)0x84, 0x03},
+            {(byte)0x84, 0x04},
+            {(byte)0x84, 0x05},
+            {(byte)0x84, 0x1F},
+            {(byte)0x84, 0x20},
+            {(byte)0x81, 0x02},
+            {(byte)0x81, 0x03},
+            {(byte)0x81, 0x04},
+    };
+
     private static final String KEY_MACS = "sync_macs";
     private static SyncEngine instance;
 
-    // Настройки вибро-звонка: сколько импульсов и пауза между ними (мс)
-    private static final long VIBE_PAUSE_MS = 550;
-    private static final byte[] VIBE_PAUSE = new byte[0];
+    // Настройки вибро-звонка: пауза между импульсами/запросами (мс)
+    private static final long PAUSE_MS = 550;
+    private static final byte[] PAUSE = new byte[0];
 
     public static synchronized SyncEngine get(Context context) {
         if (instance == null) instance = new SyncEngine(context.getApplicationContext());
@@ -105,6 +118,7 @@ public class SyncEngine {
     // Заряд батареи
     private BluetoothGattCharacteristic battChar = null;
     private boolean battReadDone = false;
+    private boolean queriesSent = false;
 
     private volatile byte[] queuedVibePayload = null;
     private volatile int vibeRepeat = 1;
@@ -163,6 +177,12 @@ public class SyncEngine {
 
     public static String faceName(int idx) {
         return (idx >= 0 && idx < FACE_NAMES.length) ? FACE_NAMES[idx] : FACE_NAMES[0];
+    }
+
+    // Хранение последнего прочитанного заряда (для интерфейса)
+    public static int lastBattFor(Context c, String mac) {
+        if (mac == null || mac.trim().length() != 17) return -1;
+        return prefs(c).getInt("batt_" + mac.trim().toUpperCase(Locale.US), -1);
     }
 
     private void emitStatus(final String s) {
@@ -245,6 +265,7 @@ public class SyncEngine {
         serviceRetries = 0;
         battReadDone = false;
         battChar = null;
+        queriesSent = false;
         closeGatt();
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
@@ -258,7 +279,7 @@ public class SyncEngine {
         emitStatus("Connecting " + mac + " ...");
         emitLog("Connecting to " + mac + " ...");
         watchdog = () -> { if (!macDone) failCurrent("Timeout: " + mac); };
-        handler.postDelayed(watchdog, 45000);
+        handler.postDelayed(watchdog, 60000);
         try { gatt = device.connectGatt(context, false, gattCb); } catch (Exception e) { failCurrent("connectGatt failed: " + e.getMessage()); }
     }
 
@@ -300,6 +321,7 @@ public class SyncEngine {
             handler.postDelayed(this::processNext, 1500);
         });
     }
+
     private void finishQueue() {
         handler.post(() -> {
             busy = false;
@@ -344,6 +366,7 @@ public class SyncEngine {
             }
         }
 
+        @SuppressLint("MissingPermission")
         @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
             if (status != BluetoothGatt.GATT_SUCCESS) { failCurrent("Service discovery failed: " + status); return; }
             BluetoothGattService svc = g.getService(SERVICE_UUID);
@@ -379,24 +402,27 @@ public class SyncEngine {
                 emitLog("Battery service not found (заряд читаться не будет)");
             }
 
-            // Probe: все читаемые характеристики штатной службы PowerWatch,
-            // кроме уже используемых (notify/write). Читаем их после кадров —
-            // вдруг среди них есть заряд.
+            // Probe: читаемые характеристики ВСЕХ служб, кроме используемых.
+            // Дадим модель/прошивку из 180A и, если повезёт, заряд.
             probeQueue.clear();
-            for (BluetoothGattCharacteristic c : svc.getCharacteristics()) {
-                int p = c.getProperties();
-                if ((p & BluetoothGattCharacteristic.PROPERTY_READ) == 0) continue;
-                if (c.getUuid().equals(NOTIFY_UUID)
-                        || c.getUuid().equals(PWX_WRITE_UUID)
-                        || c.getUuid().equals(CLASSIC_WRITE_UUID)) continue;
-                probeQueue.add(c);
+            int probeCount = 0;
+            StringBuilder pq = new StringBuilder();
+            for (BluetoothGattService s : g.getServices()) {
+                for (BluetoothGattCharacteristic c : s.getCharacteristics()) {
+                    int p = c.getProperties();
+                    if ((p & BluetoothGattCharacteristic.PROPERTY_READ) == 0) continue;
+                    if (c.getUuid().equals(NOTIFY_UUID)
+                            || c.getUuid().equals(PWX_WRITE_UUID)
+                            || c.getUuid().equals(CLASSIC_WRITE_UUID)) continue;
+                    probeQueue.add(c);
+                    probeCount++;
+                    pq.append(uuidShort(s.getUuid())).append('/').append(uuidShort(c.getUuid())).append(' ');
+                }
             }
-            if (probeQueue.isEmpty()) {
-                emitLog("PWX: дополнительных читаемых характеристик нет");
+            if (probeCount == 0) {
+                emitLog("Probe: читаемых характеристик нет");
             } else {
-                StringBuilder pq = new StringBuilder();
-                for (BluetoothGattCharacteristic c : probeQueue) pq.append(uuidShort(c.getUuid())).append(' ');
-                emitLog("PWX: будет опрошено характеристик: " + probeQueue.size() + " (" + pq.toString().trim() + ")");
+                emitLog("Probe: будет опрошено характеристик: " + probeCount + " (" + pq.toString().trim() + ")");
             }
 
             if (notify != null) {
@@ -432,7 +458,8 @@ public class SyncEngine {
             handler.post(() -> {
                 String u = uuidShort(c.getUuid());
                 if (status == BluetoothGatt.GATT_SUCCESS) {
-                    emitLog("Read " + u + ": " + hex(value) + "  ascii=" + printable(value));
+                    String txt = printable(value);
+                    emitLog("Read " + u + ": " + hex(value) + (txt.isEmpty() ? "" : "  ascii=" + txt));
                     if (BATT_CHAR_UUID.equals(c.getUuid())) {
                         int pct = (value != null && value.length > 0) ? (value[0] & 0xff) : -1;
                         if (pct > 100) pct = 100;
@@ -481,10 +508,10 @@ public class SyncEngine {
             byte[] vibe = queuedVibePayload;
             if (vibe != null) {
                 for (int i = 0; i < vibeRepeat; i++) {
-                    if (i > 0) pendingWrites.add(VIBE_PAUSE);
+                    if (i > 0) pendingWrites.add(PAUSE);
                     pendingWrites.add(frame(vibe));
                 }
-                emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + VIBE_PAUSE_MS + " мс)");
+                emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + PAUSE_MS + " мс)");
             }
             emitLog("Queued time + face " + faceName(fi) + " (" + currentMac + ") + save + SOFF");
             emitStatus("Syncing " + currentMac + " ...");
@@ -498,12 +525,13 @@ public class SyncEngine {
         if (pendingChunks.isEmpty()) {
             byte[] next = pendingWrites.poll();
             if (next == null) {
-                // Все кадры отправлены: сначала читаем стандартный заряд (0x2A19),
-                // затем опрашиваем читаемые характеристики PWX (probe).
+                // Все кадры отправлены. Дальше: чтение стандартной батареи (если есть),
+                // затем опрос читаемых характеристик всех служб, затем (только вручную)
+                // протокольные запросы заряда с прослушкой notify.
                 if (battChar != null && !battReadDone) {
                     battReadDone = true;
                     try {
-                        if (gatt.readCharacteristic(battChar)) return; // ждём onCharacteristicRead
+                        if (gatt.readCharacteristic(battChar)) return;
                         emitLog("Заряд " + currentMac + ": readCharacteristic вернул false");
                     } catch (Exception e) {
                         emitLog("Заряд " + currentMac + ": ошибка чтения");
@@ -512,18 +540,29 @@ public class SyncEngine {
                 BluetoothGattCharacteristic probe = probeQueue.poll();
                 if (probe != null) {
                     try {
-                        if (gatt.readCharacteristic(probe)) return; // ждём onCharacteristicRead
+                        if (gatt.readCharacteristic(probe)) return;
                         emitLog("Probe " + uuidShort(probe.getUuid()) + ": readCharacteristic вернул false");
                     } catch (Exception e) {
                         emitLog("Probe " + uuidShort(probe.getUuid()) + ": ошибка чтения");
                     }
                 }
+                if (!autoMode && !queriesSent && QUERY_PROBES.length > 0) {
+                    queriesSent = true;
+                    emitLog("BATT PROBE: отправляю " + QUERY_PROBES.length
+                            + " запросов, ответы придут по Notify (пауза " + PAUSE_MS + " мс)");
+                    for (byte[] q : QUERY_PROBES) {
+                        pendingWrites.add(frame(q));
+                        pendingWrites.add(PAUSE);
+                    }
+                    drainNext();
+                    return;
+                }
                 completeCurrent();
                 return;
             }
             if (next.length == 0) {
-                emitLog("Vibe pause " + VIBE_PAUSE_MS + " ms");
-                handler.postDelayed(this::drainNext, VIBE_PAUSE_MS);
+                emitLog(queriesSent && pendingWrites.isEmpty() ? "Query pause " + PAUSE_MS + " ms" : "Pause " + PAUSE_MS + " ms");
+                handler.postDelayed(this::drainNext, PAUSE_MS);
                 return;
             }
             pendingChunks.addAll(chunk20(next));
@@ -684,4 +723,5 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
-}
+        }
+                
