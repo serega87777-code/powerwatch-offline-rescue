@@ -388,6 +388,16 @@ public class MainActivity extends Activity {
     });
     root.addView(clearButton);
 
+    Button clearNotifButton = styledButton("Очистить уведомления (подбор кадра)", btn, text);
+    clearNotifButton.setOnClickListener(v -> {
+        if (engine.isBusy()) { fail("Синк занят — подождите"); return; }
+        Set<String> macs = SyncEngine.savedMacs(this);
+        if (macs.isEmpty()) { fail("Нет сохранённых часов"); return; }
+        log("CLEAR: запуск подбора по " + macs.size() + " часам");
+        engine.clearNotifications(macs);
+    });
+    root.addView(clearNotifButton);
+
     sunStatus = new TextView(this);
     sunStatus.setTextSize(15);
     root.addView(sunStatus);
