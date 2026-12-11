@@ -109,6 +109,12 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        // --- ФИКС ОБРЕЗАННОЙ НИЖНЕЙ КНОПКИ ---
+android.view.View rootContent = findViewById(android.R.id.content);
+if (rootContent != null) {
+    rootContent.setPadding(0, 0, 0, 150);
+}
+// --------------------------------------
         engine = SyncEngine.get(this);
         engine.setListener(engineListener);
         buildUi();
