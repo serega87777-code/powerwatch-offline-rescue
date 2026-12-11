@@ -727,8 +727,6 @@ public class SyncEngine {
     // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка)
     // ==========================================================
     private static final byte[][] CLEAR_CANDIDATES = {
-            {(byte)0x01},
-            {(byte)0x00},
             {(byte)0xFF, (byte)0xFF, (byte)0xFF, (byte)0xFF},
             {(byte)0x28, 0x00, 0x40, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
             {(byte)0x84, 0x02},
