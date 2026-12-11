@@ -43,6 +43,7 @@ public class AutoSyncWorker extends Worker {
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
     private static final String KEY_TYPE = "type";
     private static final String KEY_TIME = "scheduled_time";
+    private static final String KEY_LAST_MARK = "last_sun_mark";
     private static final int SUN_ALARM_REQ = 1001;
 
     private static final String CH_OK = "vibe_mark_ok";
@@ -324,7 +325,7 @@ public class AutoSyncWorker extends Worker {
     }
 
     // ================== ТОЧНЫЕ БУДИЛЬНИКИ (AlarmManager) ==================
-    // Вибро-отметки восход/закат теперь срабатывают минута в минуту:
+    // Вибро-отметки восход/закат срабатывают минута в минуту:
     // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события,
     // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
     // Сам синк остаётся в WorkManager — ему точность не критична.
@@ -340,10 +341,36 @@ public class AutoSyncWorker extends Worker {
                 LogStore.add(app, "Будильник: автосинк выключен, отметка пропущена");
                 return;
             }
-            long eventTime = intent.getLongExtra(KEY_TIME, System.currentTimeMillis());
+            long eventTime = intent.getLongExtra(KEY_TIME, 0);
+            long now = System.currentTimeMillis();
+            if (eventTime <= 0) eventTime = now;
             Calendar cal = Calendar.getInstance();
             cal.setTimeInMillis(eventTime);
             String label = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "восход" : "закат";
+
+            // Защита от ранней доставки: система иногда срабатывает будильник
+            // на пару минут раньше события (наблюдалось на OPPO/ColorOS).
+            // Тогда просто переставляем будильник на точный момент и ждём.
+            if (now < eventTime - 90_000L) {
+                armSunAlarm(app, eventTime);
+                String when = new SimpleDateFormat("HH:mm", Locale.getDefault())
+                        .format(new Date(eventTime));
+                LogStore.add(app, "Будильник пришёл рано — отметка (" + label
+                        + ") отложена до " + when);
+                return;
+            }
+
+            // Дедупликация: одно и то же событие не должно отмечаться дважды
+            // (например, при повторной доставке будильника).
+            String fingerprint = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US)
+                    .format(new Date(eventTime)) + "|" + label;
+            String last = sp.getString(KEY_LAST_MARK, null);
+            if (fingerprint.equals(last)) {
+                LogStore.add(app, "Вибро-отметка (" + label + "): повтор этого события пропущен");
+                scheduleNextSunAlarm(app);
+                return;
+            }
+            sp.edit().putString(KEY_LAST_MARK, fingerprint).apply();
 
             boolean vibeOn = sp.getBoolean("vibrate_on_sync", true);
             if (vibeOn) {
@@ -377,35 +404,54 @@ public class AutoSyncWorker extends Worker {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    public static void scheduleNextSunSync(Context context) {
-        scheduleNextSunAlarm(context);
-    }
-
-    public static void scheduleNextSunAlarm(Context context) {
-        long now = System.currentTimeMillis();
-        long next = SunTimes.nextEvent(now);
-        if (next == -1) {
-            LogStore.add(context, "Будильник: не удалось рассчитать восход/закат");
-            return;
-        }
+    /** Ставит точный будильник на указанный момент. Возвращает true, если будильник точный. */
+    private static boolean armSunAlarm(Context context, long at) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-        PendingIntent pi = sunPendingIntent(context, next);
-
+        if (am == null) return false;
+        PendingIntent pi = sunPendingIntent(context, at);
         boolean exact = true;
         if (Build.VERSION.SDK_INT >= 31) {
             try { exact = am.canScheduleExactAlarms(); } catch (Exception e) { exact = false; }
         }
         try {
             if (exact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             }
         } catch (SecurityException e) {
             exact = false;
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } catch (Exception ignored) {}
         }
+        return exact;
+    }
+
+    public static void scheduleNextSunSync(Context context) {
+        scheduleNextSunAlarm(context);
+    }
+
+    public static void scheduleNextSunAlarm(Context context) {
+        // Подчищаем остатки старой WorkManager-задачи sunvibe: с переходом на будильники
+        // она больше не используется, а забытая копия могла бы вибрировать второй раз.
+        try {
+            WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
+        } catch (Exception ignored) {}
+
+        long now = System.currentTimeMillis();
+        long next = SunTimes.nextEvent(now);
+        if (next == -1) {
+            LogStore.add(context, "Будильник: не удалось рассчитать восход/закат");
+            return;
+        }
+        // Страховка: не планируем событие, которое уже прошло.
+        if (next <= now) next = SunTimes.nextEvent(now + 60_000L);
+        if (next == -1) {
+            LogStore.add(context, "Будильник: не удалось рассчитать восход/закат");
+            return;
+        }
+        boolean exact = armSunAlarm(context, next);
 
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
