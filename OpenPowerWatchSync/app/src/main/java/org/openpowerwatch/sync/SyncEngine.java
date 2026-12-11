@@ -723,5 +723,104 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
+        // ==========================================================
+    // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка)
+    // ==========================================================
+    private static final byte[][] CLEAR_CANDIDATES = {
+            {(byte)0x01},
+            {(byte)0x00},
+            {(byte)0xFF, (byte)0xFF, (byte)0xFF, (byte)0xFF},
+            {(byte)0x28, 0x00, 0x40, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+            {(byte)0x84, 0x02},
+            {(byte)0x81, 0x02}
+    };
+
+    private final ArrayDeque<String> clearQueue = new ArrayDeque<>();
+    private BluetoothGatt clearGatt = null;
+
+    @SuppressLint("MissingPermission")
+    public void clearNotifications(java.util.Collection<String> macs) {
+        clearQueue.clear();
+        clearQueue.addAll(macs);
+        clearNext();
+    }
+
+    @SuppressLint("MissingPermission")
+    private void clearNext() {
+        String mac = clearQueue.poll();
+        if (mac == null) return;
+        BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) { emitLog("CLEAR: Bluetooth is off"); return; }
+        BluetoothDevice device;
+        try { device = adapter.getRemoteDevice(mac); } catch (IllegalArgumentException e) { clearNext(); return; }
+
+        emitLog("CLEAR: подключаюсь к " + mac + " ...");
+
+        BluetoothGattCallback cb = new BluetoothGattCallback() {
+            private BluetoothGattCharacteristic w = null;
+            private int idx = 0;
+
+            @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    g.discoverServices();
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    emitLog("CLEAR: отключились");
+                    try { g.close(); } catch (Exception ignored) {}
+                    handler.postDelayed(SyncEngine.this::clearNext, 1000);
+                }
+            }
+
+            @SuppressLint("MissingPermission")
+            @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
+                BluetoothGattService svc = g.getService(SERVICE_UUID);
+                if (svc == null) { emitLog("CLEAR: служба не найдена"); g.disconnect(); return; }
+                w = svc.getCharacteristic(PWX_WRITE_UUID);
+                if (w == null) w = svc.getCharacteristic(CLASSIC_WRITE_UUID);
+                BluetoothGattCharacteristic n = svc.getCharacteristic(NOTIFY_UUID);
+                if (n != null) {
+                    g.setCharacteristicNotification(n, true);
+                    BluetoothGattDescriptor d = n.getDescriptor(CCCD_UUID);
+                    if (d != null) {
+                        d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                        g.writeDescriptor(d);
+                    }
+                }
+                if (w == null) { emitLog("CLEAR: нет write-характеристики"); g.disconnect(); return; }
+                emitLog("CLEAR: слушаю notify, начинаю кадры (" + CLEAR_CANDIDATES.length + " шт.)");
+                handler.postDelayed(this::sendNext, 600);
+            }
+
+            @SuppressLint("MissingPermission")
+            private void sendNext() {
+                if (idx >= CLEAR_CANDIDATES.length) {
+                    emitLog("CLEAR: все кадры отправлены. Смотрим на значок трубки.");
+                    handler.postDelayed(() -> {
+                        try { g.disconnect(); } catch (Exception ignored) {}
+                    }, 2500);
+                    return;
+                }
+                byte[] payload = CLEAR_CANDIDATES[idx];
+                emitLog("CLEAR кадр №" + (idx + 1) + ": " + hex(payload));
+                List<byte[]> chunks = chunk20(frame(payload));
+                for (byte[] ch : chunks) {
+                    w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                    w.setValue(ch);
+                    boolean ok = g.writeCharacteristic(w);
+                    if (!ok) emitLog("CLEAR: write failed (кадр №" + (idx + 1) + ")");
+                    try { Thread.sleep(120); } catch (InterruptedException ignored) {}
+                }
+                idx++;
+                handler.postDelayed(this::sendNext, 700);
+            }
+
+            @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+                emitLog("CLEAR notify: " + hex(c.getValue()) + "  ascii=" + printable(c.getValue()));
+            }
+        };
+
+        clearGatt = device.connectGatt(context, false, cb);
+    }
+    
         }
                 
