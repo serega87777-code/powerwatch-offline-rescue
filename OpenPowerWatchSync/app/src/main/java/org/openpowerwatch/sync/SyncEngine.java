@@ -52,7 +52,8 @@ public class SyncEngine {
     private static final UUID CLASSIC_WRITE_UUID = UUID.fromString("00002760-08c2-11e1-9073-0e8ac72e0011");
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
-    // Стандартная служба батареи BLE: UUID 0x180F, характеристика 0x2A19 (один байт 0-100%)
+    // Стандартная служба батареи BLE (0x180F / 0x2A19). У PowerWatch её нет —
+    // тогда заряд ищем среди читаемых характеристик штатной службы (probe).
     private static final UUID BATT_SERVICE_UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID BATT_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
 
@@ -86,6 +87,7 @@ public class SyncEngine {
     private final List<byte[]> pendingChunks = new ArrayList<>();
     private final Queue<String> macQueue = new ArrayDeque<>();
     private final Map<String, BluetoothDevice> found = new LinkedHashMap<>();
+    private final ArrayDeque<BluetoothGattCharacteristic> probeQueue = new ArrayDeque<>();
 
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic writeChar;
@@ -251,6 +253,7 @@ public class SyncEngine {
         try { device = adapter.getRemoteDevice(mac); } catch (IllegalArgumentException e) { failCurrent("Bad MAC " + mac); return; }
         pendingWrites.clear();
         pendingChunks.clear();
+        probeQueue.clear();
         writeInProgress = false;
         emitStatus("Connecting " + mac + " ...");
         emitLog("Connecting to " + mac + " ...");
@@ -323,6 +326,7 @@ public class SyncEngine {
         if (gatt != null) { try { gatt.close(); } catch (Exception ignored) {} gatt = null; }
         writeChar = null;
         battChar = null;
+        probeQueue.clear();
     }
 
     public void shutdown() { closeGatt(); }
@@ -359,7 +363,13 @@ public class SyncEngine {
             if (writeChar == null) writeChar = svc.getCharacteristic(CLASSIC_WRITE_UUID);
             if (writeChar == null) { failCurrent("Write characteristic not found"); return; }
             emitLog("Using write characteristic: " + writeChar.getUuid());
-            // Поиск стандартной службы батареи (0x180F / 0x2A19)
+
+            // Диагностика: все службы устройства
+            StringBuilder svcSb = new StringBuilder();
+            for (BluetoothGattService s : g.getServices()) svcSb.append(uuidShort(s.getUuid())).append(' ');
+            emitLog("Discovered services: " + svcSb.toString().trim());
+
+            // Стандартная служба батареи (0x180F / 0x2A19)
             BluetoothGattService battSvc = g.getService(BATT_SERVICE_UUID);
             if (battSvc != null) {
                 battChar = battSvc.getCharacteristic(BATT_CHAR_UUID);
@@ -368,6 +378,27 @@ public class SyncEngine {
                 battChar = null;
                 emitLog("Battery service not found (заряд читаться не будет)");
             }
+
+            // Probe: все читаемые характеристики штатной службы PowerWatch,
+            // кроме уже используемых (notify/write). Читаем их после кадров —
+            // вдруг среди них есть заряд.
+            probeQueue.clear();
+            for (BluetoothGattCharacteristic c : svc.getCharacteristics()) {
+                int p = c.getProperties();
+                if ((p & BluetoothGattCharacteristic.PROPERTY_READ) == 0) continue;
+                if (c.getUuid().equals(NOTIFY_UUID)
+                        || c.getUuid().equals(PWX_WRITE_UUID)
+                        || c.getUuid().equals(CLASSIC_WRITE_UUID)) continue;
+                probeQueue.add(c);
+            }
+            if (probeQueue.isEmpty()) {
+                emitLog("PWX: дополнительных читаемых характеристик нет");
+            } else {
+                StringBuilder pq = new StringBuilder();
+                for (BluetoothGattCharacteristic c : probeQueue) pq.append(uuidShort(c.getUuid())).append(' ');
+                emitLog("PWX: будет опрошено характеристик: " + probeQueue.size() + " (" + pq.toString().trim() + ")");
+            }
+
             if (notify != null) {
                 boolean ok = g.setCharacteristicNotification(notify, true);
                 emitLog("Enable notify local: " + ok);
@@ -388,19 +419,21 @@ public class SyncEngine {
         @Override
         public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c,
                                          byte[] value, int status) {
-            handleBattRead(c, value != null ? value : c.getValue(), status);
+            handleRead(c, value != null ? value : c.getValue(), status);
         }
 
         @SuppressWarnings("deprecation")
         @Override
         public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
-            handleBattRead(c, c.getValue(), status);
+            handleRead(c, c.getValue(), status);
         }
 
-        private void handleBattRead(BluetoothGattCharacteristic c, byte[] value, int status) {
+        private void handleRead(BluetoothGattCharacteristic c, byte[] value, int status) {
             handler.post(() -> {
-                if (battChar != null && c.getUuid().equals(BATT_CHAR_UUID)) {
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                String u = uuidShort(c.getUuid());
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    emitLog("Read " + u + ": " + hex(value) + "  ascii=" + printable(value));
+                    if (BATT_CHAR_UUID.equals(c.getUuid())) {
                         int pct = (value != null && value.length > 0) ? (value[0] & 0xff) : -1;
                         if (pct > 100) pct = 100;
                         if (pct >= 0) {
@@ -412,11 +445,11 @@ public class SyncEngine {
                         } else {
                             emitLog("Заряд " + currentMac + ": пустой ответ");
                         }
-                    } else {
-                        emitLog("Заряд " + currentMac + ": не прочитан (status=" + status + ")");
                     }
+                } else {
+                    emitLog("Read " + u + ": не прочитана (status=" + status + ")");
                 }
-                completeCurrent();
+                drainNext();
             });
         }
 
@@ -465,7 +498,8 @@ public class SyncEngine {
         if (pendingChunks.isEmpty()) {
             byte[] next = pendingWrites.poll();
             if (next == null) {
-                // Все кадры отправлены: перед разрывом читаем заряд батареи (0x2A19)
+                // Все кадры отправлены: сначала читаем стандартный заряд (0x2A19),
+                // затем опрашиваем читаемые характеристики PWX (probe).
                 if (battChar != null && !battReadDone) {
                     battReadDone = true;
                     try {
@@ -473,6 +507,15 @@ public class SyncEngine {
                         emitLog("Заряд " + currentMac + ": readCharacteristic вернул false");
                     } catch (Exception e) {
                         emitLog("Заряд " + currentMac + ": ошибка чтения");
+                    }
+                }
+                BluetoothGattCharacteristic probe = probeQueue.poll();
+                if (probe != null) {
+                    try {
+                        if (gatt.readCharacteristic(probe)) return; // ждём onCharacteristicRead
+                        emitLog("Probe " + uuidShort(probe.getUuid()) + ": readCharacteristic вернул false");
+                    } catch (Exception e) {
+                        emitLog("Probe " + uuidShort(probe.getUuid()) + ": ошибка чтения");
                     }
                 }
                 completeCurrent();
@@ -492,6 +535,11 @@ public class SyncEngine {
         writeInProgress = true;
         boolean ok = gatt.writeCharacteristic(writeChar);
         if (!ok) failCurrent("writeCharacteristic returned false");
+    }
+
+    private static String uuidShort(UUID u) {
+        String s = u.toString();
+        return s.length() >= 8 ? s.substring(4, 8) : s;
     }
 
     private static byte[] timePayload() {
@@ -636,5 +684,5 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
-                    }
+                                }
             
