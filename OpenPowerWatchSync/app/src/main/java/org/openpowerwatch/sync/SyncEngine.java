@@ -760,10 +760,14 @@ public class SyncEngine {
         BluetoothGattCallback cb = new BluetoothGattCallback() {
             private BluetoothGattCharacteristic w = null;
             private int idx = 0;
-
+            private BluetoothGatt gg = null;
+            
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    g.discoverServices();
+                 gg = g.
+                 g.discoverServices();
+
+
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("CLEAR: отключились");
                     try { g.close(); } catch (Exception ignored) {}
@@ -796,7 +800,8 @@ public class SyncEngine {
                 if (idx >= CLEAR_CANDIDATES.length) {
                     emitLog("CLEAR: все кадры отправлены. Смотрим на значок трубки.");
                     handler.postDelayed(() -> {
-                        try { g.disconnect(); } catch (Exception ignored) {}
+                        try { gg.disconnect(); } catch (Exception ignored) {}
+
                     }, 2500);
                     return;
                 }
@@ -806,7 +811,7 @@ public class SyncEngine {
                 for (byte[] ch : chunks) {
                     w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                     w.setValue(ch);
-                    boolean ok = g.writeCharacteristic(w);
+                    boolean ok = gg.writeCharacteristic(w);
                     if (!ok) emitLog("CLEAR: write failed (кадр №" + (idx + 1) + ")");
                     try { Thread.sleep(120); } catch (InterruptedException ignored) {}
                 }
