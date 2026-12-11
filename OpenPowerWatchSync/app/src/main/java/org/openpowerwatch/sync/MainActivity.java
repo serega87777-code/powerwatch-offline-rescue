@@ -466,7 +466,7 @@ public class MainActivity extends Activity {
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(Color.TRANSPARENT);
     scroll.addView(logView);
-    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
     testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
     testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
@@ -491,7 +491,9 @@ public class MainActivity extends Activity {
     testBgVibe.setVisibility(View.GONE);
     root.addView(testBgVibe);
 
-    setContentView(root);
+    ScrollView outer = new ScrollView(this);
+    outer.addView(root);
+    setContentView(outer);
 
     if (Build.VERSION.SDK_INT >= 21) {
         getWindow().setStatusBarColor(bg);
