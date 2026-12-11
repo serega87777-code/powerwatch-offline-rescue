@@ -723,14 +723,14 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
-        // ==========================================================
+            // ==========================================================
     // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка)
+    // Кандидаты отсеяны перебором: 84 02, 81 02, 28 00 40 00..., 01, 00 —
+    // часы их переживают, но трубку НЕ гасят. Оставлен только FF FF FF FF —
+    // он гарантированно перезагружает часы (кнопка = «перезагрузка»).
     // ==========================================================
-            private static final byte[][] CLEAR_CANDIDATES = {
-            {(byte)0x84, 0x02},
-            {(byte)0x81, 0x02},
-            {0x01},
-            {0x00}
+    private static final byte[][] CLEAR_CANDIDATES = {
+            {(byte)0xFF, (byte)0xFF, (byte)0xFF, (byte)0xFF}
     };
 
     private final ArrayDeque<String> clearQueue = new ArrayDeque<>();
