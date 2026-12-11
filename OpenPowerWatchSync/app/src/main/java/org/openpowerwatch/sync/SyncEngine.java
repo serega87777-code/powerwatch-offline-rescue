@@ -764,7 +764,7 @@ public class SyncEngine {
             
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                 gg = g.
+                 gg = g;
                  g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("CLEAR: отключились");
