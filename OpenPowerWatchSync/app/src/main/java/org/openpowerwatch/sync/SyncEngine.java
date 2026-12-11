@@ -728,7 +728,6 @@ public class SyncEngine {
     // ==========================================================
     private static final byte[][] CLEAR_CANDIDATES = {
             {(byte)0xFF, (byte)0xFF, (byte)0xFF, (byte)0xFF},
-            {(byte)0x28, 0x00, 0x40, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
             {(byte)0x84, 0x02},
             {(byte)0x81, 0x02}
     };
