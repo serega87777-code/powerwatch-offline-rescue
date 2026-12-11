@@ -684,5 +684,4 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
-                                }
-            
+}
