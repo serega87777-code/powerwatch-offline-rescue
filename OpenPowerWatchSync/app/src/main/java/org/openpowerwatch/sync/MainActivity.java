@@ -109,12 +109,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        // --- ФИКС ОБРЕЗАННОЙ НИЖНЕЙ КНОПКИ ---
-android.view.View rootContent = findViewById(android.R.id.content);
-if (rootContent != null) {
-    rootContent.setPadding(0, 0, 0, 150);
-}
-// --------------------------------------
+        
         engine = SyncEngine.get(this);
         engine.setListener(engineListener);
         buildUi();
@@ -126,7 +121,6 @@ if (rootContent != null) {
         }
         uiTick.post(tickRunner);
 
-        // --- ГАЛОЧКА ОТСЧЕТА ---
         cbShowCountdown = new CheckBox(this);
         cbShowCountdown.setText("Показывать отсчет в шторке");
         cbShowCountdown.setPadding(0, 16, 0, 16);
@@ -173,7 +167,6 @@ if (rootContent != null) {
                 startService(serviceIntent);
             }
         }
-        // ------------------------
     }
 
     @Override protected void onDestroy() {
@@ -313,247 +306,251 @@ if (rootContent != null) {
             }
         }
     }
-
     private void buildUi() {
-        int p = palette();
-        int bg = C[p][BG], input = C[p][INPUT], btn = C[p][BTN], text = C[p][TEXT], dim = C[p][DIM];
+    int p = palette();
+    int bg = C[p][BG], input = C[p][INPUT], btn = C[p][BTN], text = C[p][TEXT], dim = C[p][DIM];
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(bg);
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
+    int pad = dp(16);
+    root.setPadding(pad, pad, pad, pad);
+    root.setBackgroundColor(bg);
 
-        macInput = new EditText(this);
-        macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
-        macInput.setSingleLine(true);
-        macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        macInput.setTextColor(text);
-        macInput.setHintTextColor(dim);
-        macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
-        macInput.setText(getPrefs().getString("last_mac", ""));
-        macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
-        root.addView(macInput);
-
-        Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
-        scanButton.setOnClickListener(v -> {
-            if (!hasPermissions()) { requestNeededPermissions(); return; }
-            engine.startScan(8000);
+    if (Build.VERSION.SDK_INT >= 20) {
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(pad, pad, pad, pad + insets.getSystemWindowInsetBottom());
+            return insets;
         });
-        root.addView(scanButton);
+    }
 
-        Button syncButton = styledButton("Синхронизировать время", btn, text);
-        syncButton.setOnClickListener(v -> syncNow());
-        root.addView(syncButton);
+    macInput = new EditText(this);
+    macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
+    macInput.setSingleLine(true);
+    macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+    macInput.setTextColor(text);
+    macInput.setHintTextColor(dim);
+    macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
+    macInput.setText(getPrefs().getString("last_mac", ""));
+    macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
+    root.addView(macInput);
 
-        Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
-        syncAllButton.setOnClickListener(v -> syncAll());
-        root.addView(syncAllButton);
+    Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
+    scanButton.setOnClickListener(v -> {
+        if (!hasPermissions()) { requestNeededPermissions(); return; }
+        engine.startScan(8000);
+    });
+    root.addView(scanButton);
 
-        // --- ЦИФЕРБЛАТ ЧАСОВ (общий выбор) ---
-        TextView faceTitle = new TextView(this);
-        faceTitle.setText("Циферблат часов:");
-        faceTitle.setTextSize(15);
-        faceTitle.setTextColor(text);
-        root.addView(faceTitle);
+    Button syncButton = styledButton("Синхронизировать время", btn, text);
+    syncButton.setOnClickListener(v -> syncNow());
+    root.addView(syncButton);
 
-        faceButtons = new Button[3];
-        for (int i = 0; i < 3; i++) {
-            final int idx = i;
-            faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
-            faceButtons[i].setOnClickListener(v -> {
-                getPrefs().edit().putInt("face_index", idx).apply();
-                refreshFaceButtons();
-                log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
-            });
-            root.addView(faceButtons[i]);
+    Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
+    syncAllButton.setOnClickListener(v -> syncAll());
+    root.addView(syncAllButton);
+
+    TextView faceTitle = new TextView(this);
+    faceTitle.setText("Циферблат часов:");
+    faceTitle.setTextSize(15);
+    faceTitle.setTextColor(text);
+    root.addView(faceTitle);
+
+    faceButtons = new Button[3];
+    for (int i = 0; i < 3; i++) {
+        final int idx = i;
+        faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
+        faceButtons[i].setOnClickListener(v -> {
+            getPrefs().edit().putInt("face_index", idx).apply();
+            refreshFaceButtons();
+            log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
+        });
+        root.addView(faceButtons[i]);
+    }
+    refreshFaceButtons();
+
+    Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
+    assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
+    root.addView(assignFaceButton);
+
+    Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
+    testAutoButton.setOnClickListener(v -> {
+        if (SyncEngine.savedMacs(this).isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
+        log("Запуск разовой задачи автосинка...");
+        setStatus("Автосинк поставлен в очередь");
+        AutoSyncWorker.runOnceNow(this);
+    });
+    root.addView(testAutoButton);
+
+    Button clearButton = styledButton("Очистить список часов", btn, text);
+    clearButton.setOnClickListener(v -> {
+        SyncEngine.clearSavedMacs(this);
+        log("Список сохранённых часов очищен");
+    });
+    root.addView(clearButton);
+
+    sunStatus = new TextView(this);
+    sunStatus.setTextSize(15);
+    root.addView(sunStatus);
+
+    devicesView = new TextView(this);
+    devicesView.setTextSize(15);
+    devicesView.setTextColor(dim);
+    root.addView(devicesView);
+
+    autoBox = new CheckBox(this);
+    autoBox.setText("Автосинк каждые 12 часов");
+    autoBox.setTextColor(text);
+    autoBox.setButtonTintList(ColorStateList.valueOf(dim));
+    autoBox.setChecked(getPrefs().getBoolean("autosync", false));
+    autoBox.setOnCheckedChangeListener((b, on) -> {
+        getPrefs().edit().putBoolean("autosync", on).apply();
+        if (on) {
+            AutoSyncWorker.schedule(this, 12);
+            log("Автосинк включён: каждые 12 часов (переживает перезагрузку)");
+        } else {
+            AutoSyncWorker.cancel(this);
+            log("Автосинк выключен");
         }
-        refreshFaceButtons();
+    });
+    root.addView(autoBox);
 
-        Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
-        assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
-        root.addView(assignFaceButton);
+    buzzBox = new CheckBox(this);
+    buzzBox.setText("Вибрация при автосинке (телефон)");
+    buzzBox.setTextColor(text);
+    buzzBox.setButtonTintList(ColorStateList.valueOf(dim));
+    buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
+    buzzBox.setOnCheckedChangeListener((b, on) -> {
+        getPrefs().edit().putBoolean("vibrate_on_sync", on).apply();
+        log(on ? "Вибрация при автосинке включена" : "Вибрация при автосинке выключена");
+    });
+    root.addView(buzzBox);
 
-        Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
-        testAutoButton.setOnClickListener(v -> {
-            if (SyncEngine.savedMacs(this).isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
-            log("Запуск разовой задачи автосинка...");
-            setStatus("Автосинк поставлен в очередь");
-            AutoSyncWorker.runOnceNow(this);
-        });
-        root.addView(testAutoButton);
+    exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
+    exportButton.setOnClickListener(v -> exportSettings());
+    exportButton.setVisibility(View.GONE);
+    root.addView(exportButton);
 
-        Button clearButton = styledButton("Очистить список часов", btn, text);
-        clearButton.setOnClickListener(v -> {
-            SyncEngine.clearSavedMacs(this);
-            log("Список сохранённых часов очищен");
-        });
-        root.addView(clearButton);
+    importButton = styledButton("Импорт настроек (восстановить)", btn, text);
+    importButton.setOnClickListener(v -> importSettings());
+    importButton.setVisibility(View.GONE);
+    root.addView(importButton);
 
-        sunStatus = new TextView(this);
-        sunStatus.setTextSize(15);
-        root.addView(sunStatus);
+    copyLogButton = styledButton("Скопировать журнал", btn, text);
+    copyLogButton.setTextSize(13);
+    copyLogButton.setOnClickListener(v -> copyLog());
+    copyLogButton.setVisibility(View.GONE);
+    root.addView(copyLogButton);
 
-        devicesView = new TextView(this);
-        devicesView.setTextSize(15);
-        devicesView.setTextColor(dim);
-        root.addView(devicesView);
+    status = new TextView(this);
+    status.setTextSize(18);
+    status.setTextColor(text);
+    root.addView(status);
 
-        autoBox = new CheckBox(this);
-        autoBox.setText("Автосинк каждые 12 часов");
-        autoBox.setTextColor(text);
-        autoBox.setButtonTintList(ColorStateList.valueOf(dim));
-        autoBox.setChecked(getPrefs().getBoolean("autosync", false));
-        autoBox.setOnCheckedChangeListener((b, on) -> {
-            getPrefs().edit().putBoolean("autosync", on).apply();
-            if (on) {
-                AutoSyncWorker.schedule(this, 12);
-                log("Автосинк включён: каждые 12 часов (переживает перезагрузку)");
-            } else {
-                AutoSyncWorker.cancel(this);
-                log("Автосинк выключен");
-            }
-        });
-        root.addView(autoBox);
+    autoStatus = new TextView(this);
+    autoStatus.setTextSize(15);
+    root.addView(autoStatus);
 
-        buzzBox = new CheckBox(this);
-        buzzBox.setText("Вибрация при автосинке (телефон)");
-        buzzBox.setTextColor(text);
-        buzzBox.setButtonTintList(ColorStateList.valueOf(dim));
-        buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
-        buzzBox.setOnCheckedChangeListener((b, on) -> {
-            getPrefs().edit().putBoolean("vibrate_on_sync", on).apply();
-            log(on ? "Вибрация при автосинке включена" : "Вибрация при автосинке выключена");
-        });
-        root.addView(buzzBox);
+    logView = new TextView(this);
+    logView.setTextSize(13);
+    logView.setTextColor(dim);
+    ScrollView scroll = new ScrollView(this);
+    scroll.setBackgroundColor(Color.TRANSPARENT);
+    scroll.addView(logView);
+    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
-        exportButton.setOnClickListener(v -> exportSettings());
-        exportButton.setVisibility(View.GONE);
-        root.addView(exportButton);
+    testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
+    testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
+    testSunset.setVisibility(View.GONE);
+    root.addView(testSunset);
 
-        importButton = styledButton("Импорт настроек (восстановить)", btn, text);
-        importButton.setOnClickListener(v -> importSettings());
-        importButton.setVisibility(View.GONE);
-        root.addView(importButton);
+    testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
+    testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
+    testSunrise.setVisibility(View.GONE);
+    root.addView(testSunrise);
 
-        copyLogButton = styledButton("Скопировать журнал", btn, text);
-        copyLogButton.setTextSize(13);
-        copyLogButton.setOnClickListener(v -> copyLog());
-        copyLogButton.setVisibility(View.GONE);
-        root.addView(copyLogButton);
+    testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
+    testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+    testError.setVisibility(View.GONE);
+    root.addView(testError);
 
-        status = new TextView(this);
-        status.setTextSize(18);
-        status.setTextColor(text);
-        root.addView(status);
+    testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
+    testBgVibe.setOnClickListener(v -> {
+        Vibro.syncPattern(this);
+        AutoSyncWorker.testBackgroundVibe(this);
+    });
+    testBgVibe.setVisibility(View.GONE);
+    root.addView(testBgVibe);
 
-        autoStatus = new TextView(this);
-        autoStatus.setTextSize(15);
-        root.addView(autoStatus);
+    setContentView(root);
 
-        logView = new TextView(this);
-        logView.setTextSize(13);
-        logView.setTextColor(dim);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.TRANSPARENT);
-        scroll.addView(logView);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
-        testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
-        testSunset.setVisibility(View.GONE);
-        root.addView(testSunset);
-
-        testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
-        testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
-        testSunrise.setVisibility(View.GONE);
-        root.addView(testSunrise);
-
-        testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
-        testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
-        testError.setVisibility(View.GONE);
-        root.addView(testError);
-
-        testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
-        testBgVibe.setOnClickListener(v -> {
-            Vibro.syncPattern(this);
-            AutoSyncWorker.testBackgroundVibe(this);
-        });
-        testBgVibe.setVisibility(View.GONE);
-        root.addView(testBgVibe);
-
-        setContentView(root);
-
-        if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setStatusBarColor(bg);
-            getWindow().setNavigationBarColor(bg);
-        }
-        refreshAutoStatus();
+    if (Build.VERSION.SDK_INT >= 21) {
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
     }
+    refreshAutoStatus();
+}
 
-    private void refreshFaceButtons() {
-        if (faceButtons == null) return;
-        int active = getPrefs().getInt("face_index", 1);
-        int p = palette();
-        for (int i = 0; i < faceButtons.length; i++) {
-            if (faceButtons[i] == null) continue;
-            faceButtons[i].setBackgroundTintList(ColorStateList.valueOf(
-                    i == active ? C[p][OK] : C[p][BTN]));
-        }
+private void refreshFaceButtons() {
+    if (faceButtons == null) return;
+    int active = getPrefs().getInt("face_index", 1);
+    int p = palette();
+    for (int i = 0; i < faceButtons.length; i++) {
+        if (faceButtons[i] == null) continue;
+        faceButtons[i].setBackgroundTintList(ColorStateList.valueOf(
+                i == active ? C[p][OK] : C[p][BTN]));
     }
+}
 
-    private void showFaceAssignDialog() {
-        Set<String> macs = SyncEngine.savedMacs(this);
-        if (macs.isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
-        final List<String> list = new ArrayList<>(macs);
-        ArrayAdapter<String> arr = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, list);
-        new AlertDialog.Builder(this)
-                .setTitle("Часы: назначить циферблат")
-                .setAdapter(arr, (d, which) -> showFacePickDialog(list.get(which)))
-                .show();
-    }
+private void showFaceAssignDialog() {
+    Set<String> macs = SyncEngine.savedMacs(this);
+    if (macs.isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
+    final List<String> list = new ArrayList<>(macs);
+    ArrayAdapter<String> arr = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, list);
+    new AlertDialog.Builder(this)
+            .setTitle("Часы: назначить циферблат")
+            .setAdapter(arr, (d, which) -> showFacePickDialog(list.get(which)))
+            .show();
+}
 
-    private void showFacePickDialog(final String mac) {
-        String[] names = { "DEFAULT", "SPLIT", "STRIPPED", "Сбросить на общий" };
-        int cur = SyncEngine.faceIndexFor(this, mac);
-        String title = "Циферблат для " + mac + "\nСейчас: "
-                + (cur >= 0 ? SyncEngine.faceName(cur) + " (персональный)" : "общий");
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setItems(names, (d, which) -> {
-                    if (which < 3) {
-                        SyncEngine.setFaceFor(this, mac, which);
-                        log("Назначено " + mac + ": " + names[which] + " (персональный)");
-                    } else {
-                        SyncEngine.clearFaceFor(this, mac);
-                        log("Сброшено " + mac + ": будет использоваться общий циферблат");
-                    }
-                    refreshDevices();
-                })
-                .show();
-    }
+private void showFacePickDialog(final String mac) {
+    String[] names = { "DEFAULT", "SPLIT", "STRIPPED", "Сбросить на общий" };
+    int cur = SyncEngine.faceIndexFor(this, mac);
+    String title = "Циферблат для " + mac + "\nСейчас: "
+            + (cur >= 0 ? SyncEngine.faceName(cur) + " (персональный)" : "общий");
+    new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(names, (d, which) -> {
+                if (which < 3) {
+                    SyncEngine.setFaceFor(this, mac, which);
+                    log("Назначено " + mac + ": " + names[which] + " (персональный)");
+                } else {
+                    SyncEngine.clearFaceFor(this, mac);
+                    log("Сброшено " + mac + ": будет использоваться общий циферблат");
+                }
+                refreshDevices();
+            })
+            .show();
+}
 
-    private Button styledButton(String label, int bgColor, int textColor) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextColor(textColor);
-        b.setBackgroundTintList(ColorStateList.valueOf(bgColor));
-        b.setAllCaps(true);
-        b.setMinHeight(0);
-        b.setMinWidth(0);
-        b.setMinimumHeight(0);
-        b.setMinimumWidth(0);
-        int vpad = dp(3), hpad = dp(8);
-        b.setPadding(hpad, vpad, hpad, vpad);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(2);
-        b.setLayoutParams(lp);
-        return b;
-    }
-
-    private void toggleTests() {
+private Button styledButton(String label, int bgColor, int textColor) {
+    Button b = new Button(this);
+    b.setText(label);
+    b.setTextColor(textColor);
+    b.setBackgroundTintList(ColorStateList.valueOf(bgColor));
+    b.setAllCaps(true);
+    b.setMinHeight(0);
+    b.setMinWidth(0);
+    b.setMinimumHeight(0);
+    b.setMinimumWidth(0);
+    int vpad = dp(3), hpad = dp(8);
+    b.setPadding(hpad, vpad, hpad, vpad);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    lp.topMargin = dp(2);
+    b.setLayoutParams(lp);
+    return b;
+                 }
+        private void toggleTests() {
         testsVisible = !testsVisible;
         int vis = testsVisible ? View.VISIBLE : View.GONE;
         cbShowCountdown.setVisibility(vis);
@@ -756,4 +753,4 @@ if (rootContent != null) {
     }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-}
+            }
