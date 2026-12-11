@@ -52,6 +52,10 @@ public class SyncEngine {
     private static final UUID CLASSIC_WRITE_UUID = UUID.fromString("00002760-08c2-11e1-9073-0e8ac72e0011");
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
+    // Стандартная служба батареи BLE: UUID 0x180F, характеристика 0x2A19 (один байт 0-100%)
+    private static final UUID BATT_SERVICE_UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
+    private static final UUID BATT_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
+
     private static final byte[] HEADER = new byte[] {
             0x14, 0x00, 0x01, 0x00, 0x00, 0x64, 0x00, 0x00,
             0x00, (byte) 0xCA, (byte) 0xC6, (byte) 0x88, (byte) 0x99, 0x00, 0x00, 0x00,
@@ -95,6 +99,10 @@ public class SyncEngine {
     private Runnable watchdog = null;
     private boolean scanning = false;
     private int serviceRetries = 0;
+
+    // Заряд батареи
+    private BluetoothGattCharacteristic battChar = null;
+    private boolean battReadDone = false;
 
     private volatile byte[] queuedVibePayload = null;
     private volatile int vibeRepeat = 1;
@@ -233,6 +241,8 @@ public class SyncEngine {
         macDone = false;
         currentMac = mac;
         serviceRetries = 0;
+        battReadDone = false;
+        battChar = null;
         closeGatt();
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
@@ -312,6 +322,7 @@ public class SyncEngine {
     private void closeGatt() {
         if (gatt != null) { try { gatt.close(); } catch (Exception ignored) {} gatt = null; }
         writeChar = null;
+        battChar = null;
     }
 
     public void shutdown() { closeGatt(); }
@@ -348,6 +359,15 @@ public class SyncEngine {
             if (writeChar == null) writeChar = svc.getCharacteristic(CLASSIC_WRITE_UUID);
             if (writeChar == null) { failCurrent("Write characteristic not found"); return; }
             emitLog("Using write characteristic: " + writeChar.getUuid());
+            // Поиск стандартной службы батареи (0x180F / 0x2A19)
+            BluetoothGattService battSvc = g.getService(BATT_SERVICE_UUID);
+            if (battSvc != null) {
+                battChar = battSvc.getCharacteristic(BATT_CHAR_UUID);
+                emitLog("Battery service found: " + (battChar != null ? "yes" : "char missing"));
+            } else {
+                battChar = null;
+                emitLog("Battery service not found (заряд читаться не будет)");
+            }
             if (notify != null) {
                 boolean ok = g.setCharacteristicNotification(notify, true);
                 emitLog("Enable notify local: " + ok);
@@ -363,6 +383,41 @@ public class SyncEngine {
         @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
             emitLog("Notify descriptor write status=" + status);
             beginSyncWrites();
+        }
+
+        @Override
+        public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c,
+                                         byte[] value, int status) {
+            handleBattRead(c, value != null ? value : c.getValue(), status);
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+            handleBattRead(c, c.getValue(), status);
+        }
+
+        private void handleBattRead(BluetoothGattCharacteristic c, byte[] value, int status) {
+            handler.post(() -> {
+                if (battChar != null && c.getUuid().equals(BATT_CHAR_UUID)) {
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        int pct = (value != null && value.length > 0) ? (value[0] & 0xff) : -1;
+                        if (pct > 100) pct = 100;
+                        if (pct >= 0) {
+                            prefs(context).edit()
+                                    .putInt("batt_" + currentMac, pct)
+                                    .putLong("batt_time_" + currentMac, System.currentTimeMillis())
+                                    .apply();
+                            emitLog("Заряд " + currentMac + ": " + pct + "%");
+                        } else {
+                            emitLog("Заряд " + currentMac + ": пустой ответ");
+                        }
+                    } else {
+                        emitLog("Заряд " + currentMac + ": не прочитан (status=" + status + ")");
+                    }
+                }
+                completeCurrent();
+            });
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
@@ -409,7 +464,20 @@ public class SyncEngine {
         if (writeInProgress || gatt == null || writeChar == null) return;
         if (pendingChunks.isEmpty()) {
             byte[] next = pendingWrites.poll();
-            if (next == null) { completeCurrent(); return; }
+            if (next == null) {
+                // Все кадры отправлены: перед разрывом читаем заряд батареи (0x2A19)
+                if (battChar != null && !battReadDone) {
+                    battReadDone = true;
+                    try {
+                        if (gatt.readCharacteristic(battChar)) return; // ждём onCharacteristicRead
+                        emitLog("Заряд " + currentMac + ": readCharacteristic вернул false");
+                    } catch (Exception e) {
+                        emitLog("Заряд " + currentMac + ": ошибка чтения");
+                    }
+                }
+                completeCurrent();
+                return;
+            }
             if (next.length == 0) {
                 emitLog("Vibe pause " + VIBE_PAUSE_MS + " ms");
                 handler.postDelayed(this::drainNext, VIBE_PAUSE_MS);
@@ -568,4 +636,5 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
-}
+                    }
+            
