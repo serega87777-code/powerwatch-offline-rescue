@@ -761,6 +761,11 @@ public class SyncEngine {
             private BluetoothGattCharacteristic w = null;
             private int idx = 0;
             private BluetoothGatt gg = null;
+            private List<byte[]> chunks = null;
+            private int chunkIdx = 0;
+            private int retries = 0;
+            private boolean awaiting = false;
+            private int writeSeq = 0;
             
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -799,22 +804,58 @@ public class SyncEngine {
                     emitLog("CLEAR: все кадры отправлены. Смотрим на значок трубки.");
                     handler.postDelayed(() -> {
                         try { gg.disconnect(); } catch (Exception ignored) {}
-
                     }, 2500);
                     return;
                 }
                 byte[] payload = CLEAR_CANDIDATES[idx];
                 emitLog("CLEAR кадр №" + (idx + 1) + ": " + hex(payload));
-                List<byte[]> chunks = chunk20(frame(payload));
-                for (byte[] ch : chunks) {
-                    w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                    w.setValue(ch);
-                    boolean ok = gg.writeCharacteristic(w);
-                    if (!ok) emitLog("CLEAR: write failed (кадр №" + (idx + 1) + ")");
-                    try { Thread.sleep(120); } catch (InterruptedException ignored) {}
+                chunks = chunk20(frame(payload));
+                chunkIdx = 0;
+                retries = 0;
+                handler.postDelayed(this::writeChunk, 60);
+            }
+
+            @SuppressLint("MissingPermission")
+            private void writeChunk() {
+                if (chunks == null || chunkIdx >= chunks.size()) {
+                    idx++;
+                    handler.postDelayed(this::sendNext, 500);
+                    return;
                 }
-                idx++;
-                handler.postDelayed(this::sendNext, 700);
+                w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                w.setValue(chunks.get(chunkIdx));
+                awaiting = true;
+                final int cIdx = chunkIdx;
+                final int stamp = ++writeSeq;
+                boolean ok = gg.writeCharacteristic(w);
+                if (!ok) {
+                    awaiting = false;
+                    retries++;
+                    if (retries > 15) {
+                        emitLog("CLEAR: кадр №" + (idx + 1) + " не прошёл, иду дальше");
+                        retries = 0;
+                        chunkIdx = chunks.size();
+                        handler.postDelayed(this::writeChunk, 50);
+                        return;
+                    }
+                    handler.postDelayed(this::writeChunk, 150);
+                } else {
+                    handler.postDelayed(() -> {
+                        if (awaiting && chunkIdx == cIdx && writeSeq == stamp) {
+                            emitLog("CLEAR: колбэка не было, переписываю чанк");
+                            writeChunk();
+                        }
+                    }, 2000);
+                }
+            }
+
+            @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+                if (!awaiting) return;
+                awaiting = false;
+                if (status != 0) emitLog("CLEAR: write status=" + status);
+                chunkIdx++;
+                retries = 0;
+                handler.postDelayed(this::writeChunk, 60);
             }
 
             @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
