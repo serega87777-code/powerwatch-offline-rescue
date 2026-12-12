@@ -11,14 +11,23 @@ package org.openpowerwatch.sync;
 public final class SunTimes {
 
     private static final double RAD = Math.PI / 180.0;
-    private static final double LAT = 55.38;
-    private static final double LON = 39.03;
+        private static double LAT = 55.38;
+    private static double LON = 39.03;
+    /** Закат систематически приходит на ~минуту раньше расчётного
+     *  (идеальный горизонт, уровень моря). Компенсация: +3 минуты. */
+    private static final long SUNSET_OFFSET_MS = 3 * 60 * 1000L;
+
+    private static void refreshCoords() {
+        LAT = AppLocation.getLatitude();
+        LON = AppLocation.getLongitude();
+    }
     /** Зенит для восхода/заката: 90° + рефракция 0.566° + радиус Солнца 0.267° */
     private static final double ZENITH = 90.833;
 
     /** Возвращает пару [восход, закат] в миллисекундах для суток,
         содержащих момент nowMs, либо null (не бывает для наших широт). */
     public static long[] forDay(long nowMs) {
+        refreshCoords();
         int tz = java.util.TimeZone.getDefault().getOffset(nowMs);
         long localMidnight = (nowMs - tz) - ((nowMs - tz) % 86400000L);
 
