@@ -76,18 +76,18 @@ public class MainActivity extends Activity {
     
         private void requestNeededPermissions() {
         if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String {
+            requestPermissions(new String[] {
                     Manifest.permission.POST_NOTIFICATIONS,
                     Manifest.permission.BLUETOOTH_SCAN,
                     Manifest.permission.BLUETOOTH_CONNECT,
                     Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
         } else if (Build.VERSION.SDK_INT >= 31) {
-            requestPermissions(new String { 
+            requestPermissions(new String[] { 
                     Manifest.permission.BLUETOOTH_SCAN,
                     Manifest.permission.BLUETOOTH_CONNECT,
                     Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
         } else if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String { 
+            requestPermissions(new String[] { 
                     Manifest.permission.ACCESS_FINE_LOCATION }, 42);
         }
         }
