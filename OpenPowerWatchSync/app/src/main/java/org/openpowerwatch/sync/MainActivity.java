@@ -43,6 +43,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import android.Manifest;
+import android.os.Build;
 
 public class MainActivity extends Activity {
 
@@ -71,7 +73,25 @@ public class MainActivity extends Activity {
     /** Постоянный мост: воркер пробрасывает статусы в UI, даже когда
      *  официальный слушатель движка подменён AutoListener'ом. */
     public static volatile SyncEngine.Listener uiHook;
-
+    
+        private void requestNeededPermissions() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String {
+                    Manifest.permission.POST_NOTIFICATIONS,
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
+        } else if (Build.VERSION.SDK_INT >= 31) {
+            requestPermissions(new String { 
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            requestPermissions(new String { 
+                    Manifest.permission.ACCESS_FINE_LOCATION }, 42);
+        }
+        }
+    
     private Button testSunset;
     private Button testSunrise;
     private Button testError;
@@ -115,6 +135,7 @@ public class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         
         engine = SyncEngine.get(this);
+        AppLocation.autoRefresh(this);
         engine.setListener(engineListener);
         uiHook = engineListener;
         buildUi();
