@@ -218,19 +218,29 @@ public class AutoSyncWorker extends Worker {
 
         @Override public void onStatus(String s) {
             if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
-            if (prev != null) prev.onStatus("[Auto] " + s);
-            else LogStore.add(app, "[Auto] " + s);
+            String prefixed = "[Auto] " + s;
+            SyncEngine.Listener ui = MainActivity.uiHook;
+            boolean delivered = false;
+            if (prev != null) { prev.onStatus(prefixed); delivered = true; }
+            if (ui != null && ui != prev) { ui.onStatus(prefixed); delivered = true; }
+            if (!delivered) LogStore.add(app, prefixed);
         }
 
         @Override public void onLog(String s) {
-            if (prev != null) prev.onLog("[Auto] " + s);
-            else LogStore.add(app, "[Auto] " + s);
+            String prefixed = "[Auto] " + s;
+            SyncEngine.Listener ui = MainActivity.uiHook;
+            if (prev != null) prev.onLog(prefixed);
+            else if (ui != null) ui.onLog(prefixed);
+            else LogStore.add(app, prefixed);
         }
 
         @Override public void onSyncResult(boolean ok) {
             main.post(() -> release(ok));
-            if (prev != null) prev.onLog("[Auto] finished, ok=" + ok);
-            else LogStore.add(app, "[Auto] finished, ok=" + ok);
+            String msg = "[Auto] finished, ok=" + ok;
+            SyncEngine.Listener ui = MainActivity.uiHook;
+            if (prev != null) prev.onLog(msg);
+            else if (ui != null) ui.onLog(msg);
+            else LogStore.add(app, msg);
         }
 
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }

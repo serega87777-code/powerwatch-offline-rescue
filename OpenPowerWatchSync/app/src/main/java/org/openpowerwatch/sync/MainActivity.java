@@ -68,6 +68,10 @@ public class MainActivity extends Activity {
     private SyncEngine engine;
     private String currentMac;
 
+    /** Постоянный мост: воркер пробрасывает статусы в UI, даже когда
+     *  официальный слушатель движка подменён AutoListener'ом. */
+    public static volatile SyncEngine.Listener uiHook;
+
     private Button testSunset;
     private Button testSunrise;
     private Button testError;
@@ -112,6 +116,7 @@ public class MainActivity extends Activity {
         
         engine = SyncEngine.get(this);
         engine.setListener(engineListener);
+        uiHook = engineListener;
         buildUi();
         loadLogHistory();
         requestNeededPermissions();
@@ -172,6 +177,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         super.onDestroy();
         uiTick.removeCallbacks(tickRunner);
+        uiHook = null;
         if (engine != null) engine.setListener(null);
     }
 
