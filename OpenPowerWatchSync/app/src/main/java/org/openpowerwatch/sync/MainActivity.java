@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         
+        AppLocation.init(this);
         engine = SyncEngine.get(this);
         AppLocation.autoRefresh(this);
         engine.setListener(engineListener);
