@@ -217,8 +217,12 @@ public class MainActivity extends Activity {
         boolean busy = engine != null && engine.isBusy();
         for (String m : macs) {
             sb.append("\n• ").append(m);
-            int f = SyncEngine.faceIndexFor(this, m);
-            if (f >= 0) sb.append("  → ").append(SyncEngine.faceName(f)).append(" (персональный)");
+            if (SyncEngine.isTimeOnlyMac(this, m)) {
+                sb.append("  → только время");
+            } else {
+                int f = SyncEngine.faceIndexFor(this, m);
+                if (f >= 0) sb.append("  → ").append(SyncEngine.faceName(f)).append(" (персональный)");
+            }
             if (busy && m.equals(currentMac)) sb.append("  ← подключено сейчас");
         }
         devicesView.setText(sb.toString());
@@ -531,19 +535,29 @@ private void showFaceAssignDialog() {
 }
 
 private void showFacePickDialog(final String mac) {
-    String[] names = { "DEFAULT", "SPLIT", "STRIPPED", "Сбросить на общий" };
+    String[] names = { "DEFAULT", "SPLIT", "STRIPPED", "Только время (циферблат не менять)", "Сбросить на общий" };
     int cur = SyncEngine.faceIndexFor(this, mac);
-    String title = "Циферблат для " + mac + "\nСейчас: "
-            + (cur >= 0 ? SyncEngine.faceName(cur) + " (персональный)" : "общий");
+    String now = SyncEngine.isTimeOnlyMac(this, mac) ? "только время"
+            : (cur >= 0 ? SyncEngine.faceName(cur) + " (персональный)" : "общий");
+    String title = "Циферблат для " + mac + "\nСейчас: " + now;
     new AlertDialog.Builder(this)
             .setTitle(title)
             .setItems(names, (d, which) -> {
-                if (which < 3) {
-                    SyncEngine.setFaceFor(this, mac, which);
-                    log("Назначено " + mac + ": " + names[which] + " (персональный)");
+                if (which == 3) {
+                    SyncEngine.setTimeOnly(this, mac, true);
+                    log("Назначено " + mac + ": только время (циферблат и вибрации не отправляются)");
                 } else {
-                    SyncEngine.clearFaceFor(this, mac);
-                    log("Сброшено " + mac + ": будет использоваться общий циферблат");
+                    if (which < 3) {
+                        SyncEngine.setFaceFor(this, mac, which);
+                        log("Назначено " + mac + ": " + names[which] + " (персональный)");
+                    } else {
+                        SyncEngine.clearFaceFor(this, mac);
+                        log("Сброшено " + mac + ": будет использоваться общий циферблат");
+                    }
+                    if (SyncEngine.isTimeOnlyMac(this, mac)) {
+                        SyncEngine.setTimeOnly(this, mac, false);
+                        log("Режим «только время» для " + mac + " снят");
+                    }
                 }
                 refreshDevices();
             })

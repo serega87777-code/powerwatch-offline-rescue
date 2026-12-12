@@ -205,6 +205,18 @@ public class SyncEngine {
         prefs(c).edit().remove("face_" + mac.trim().toUpperCase(Locale.US)).apply();
     }
 
+    // ---- Режим «только время»: часы синхронизируются по времени,
+    //      но циферблат, кадры настройки и вибрации на них не отправляются ----
+    public static boolean isTimeOnlyMac(Context c, String mac) {
+        if (mac == null || mac.trim().length() != 17) return false;
+        return prefs(c).getBoolean("time_only_" + mac.trim().toUpperCase(Locale.US), false);
+    }
+
+    public static void setTimeOnly(Context c, String mac, boolean v) {
+        if (mac == null || mac.trim().length() != 17) return;
+        prefs(c).edit().putBoolean("time_only_" + mac.trim().toUpperCase(Locale.US), v).apply();
+    }
+
     public static String faceName(int idx) {
         return (idx >= 0 && idx < FACE_NAMES.length) ? FACE_NAMES[idx] : FACE_NAMES[0];
     }
@@ -527,23 +539,29 @@ public class SyncEngine {
     private void beginSyncWrites() {
         handler.post(() -> {
             if (macDone) return;
+            boolean timeOnly = isTimeOnlyMac(context, currentMac);
             pendingWrites.clear();
             pendingWrites.add(frame(timePayload()));
-            // Циферблат: персональная настройка этого MAC, иначе общая
-            int fi = faceIndexFor(context, currentMac);
-            byte fb = FACE_BYTES[Math.max(0, Math.min(FACE_BYTES.length - 1, fi))];
-            pendingWrites.add(frame(new byte[] {(byte)0x84, 0x01, 0x20, fb}));
+            if (!timeOnly) {
+                // Циферблат: персональная настройка этого MAC, иначе общая
+                int fi = faceIndexFor(context, currentMac);
+                byte fb = FACE_BYTES[Math.max(0, Math.min(FACE_BYTES.length - 1, fi))];
+                pendingWrites.add(frame(new byte[] {(byte)0x84, 0x01, 0x20, fb}));
+                byte[] vibe = queuedVibePayload;
+                if (vibe != null) {
+                    for (int i = 0; i < vibeRepeat; i++) {
+                        if (i > 0) pendingWrites.add(PAUSE);
+                        pendingWrites.add(frame(vibe));
+                    }
+                    emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + PAUSE_MS + " мс)");
+                }
+                emitLog("Queued time + face " + faceName(fi) + " (" + currentMac + ") + save + SOFF");
+            } else {
+                emitLog("Queued time ONLY (" + currentMac + ") — циферблат и вибрации пропущены");
+            }
+            // Сохранение и закрытие сессии — всегда, даже в режиме «только время»
             pendingWrites.add(frame(new byte[] {(byte)0x84, 0x21}));
             pendingWrites.add(frame(new byte[] {(byte)0x81, 0x0F, 0x05, 0x00, (byte)0x82}));
-            byte[] vibe = queuedVibePayload;
-            if (vibe != null) {
-                for (int i = 0; i < vibeRepeat; i++) {
-                    if (i > 0) pendingWrites.add(PAUSE);
-                    pendingWrites.add(frame(vibe));
-                }
-                emitLog("Queued VIBE x" + vibeRepeat + " (пауза " + PAUSE_MS + " мс)");
-            }
-            emitLog("Queued time + face " + faceName(fi) + " (" + currentMac + ") + save + SOFF");
             emitStatus("Syncing " + currentMac + " ...");
             drainNext();
         });
@@ -699,6 +717,10 @@ public class SyncEngine {
     // ==========================================================
     @SuppressLint("MissingPermission")
     public void sendVibeCommand(String mac, byte[] rawPayload) {
+        if (isTimeOnlyMac(context, mac)) {
+            emitLog("Vibe: пропущено — " + mac + " в режиме «только время»");
+            return;
+        }
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
         if (adapter == null || !adapter.isEnabled()) {
@@ -784,7 +806,13 @@ public class SyncEngine {
     @SuppressLint("MissingPermission")
     public void clearNotifications(java.util.Collection<String> macs) {
         clearQueue.clear();
-        clearQueue.addAll(macs);
+        for (String m : macs) {
+            if (isTimeOnlyMac(context, m)) {
+                emitLog("CLEAR: пропущено — " + m + " в режиме «только время»");
+            } else {
+                clearQueue.add(m);
+            }
+        }
         clearNext();
     }
 
