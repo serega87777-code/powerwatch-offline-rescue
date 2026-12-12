@@ -15,6 +15,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
@@ -45,7 +46,7 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
 
-    private static final int C = {
+    private static final int[][] C = {
         { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A, 0xFF1B7F3B, 0xFFB3261E, 0xFFB26A00 },
         { 0xFF0F1115, 0xFF1A2029, 0xFF1F2630, 0xFFE6EDF3, 0xFF8A93A0, 0xFF4CC38A, 0xFFFF6B64, 0xFFE0A03A }
     };
@@ -53,6 +54,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_EXPORT = 101;
     private static final int REQ_IMPORT = 102;
+    private static final int REQ_FOLDER = 103;
     private static final long RUN_STUCK_MS = 210000;
 
     private TextView status;
@@ -67,27 +69,28 @@ public class MainActivity extends Activity {
     private SyncEngine engine;
     private String currentMac;
 
-    /** Постоянный мост: воркер пробрасывает статусы в UI */
+    /** Постоянный мост: воркер пробрасывает статусы в UI, даже когда
+     *  официальный слушатель движка подменён AutoListener'ом. */
     public static volatile SyncEngine.Listener uiHook;
-    
+
     private void requestNeededPermissions() {
         if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String {
+            requestPermissions(new String[] {
                     Manifest.permission.POST_NOTIFICATIONS,
                     Manifest.permission.BLUETOOTH_SCAN,
                     Manifest.permission.BLUETOOTH_CONNECT,
                     Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
         } else if (Build.VERSION.SDK_INT >= 31) {
-            requestPermissions(new String { 
+            requestPermissions(new String[] {
                     Manifest.permission.BLUETOOTH_SCAN,
                     Manifest.permission.BLUETOOTH_CONNECT,
                     Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
         } else if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String { 
+            requestPermissions(new String[] {
                     Manifest.permission.ACCESS_FINE_LOCATION }, 42);
         }
     }
-    
+
     private Button testSunset;
     private Button testSunrise;
     private Button testError;
@@ -95,12 +98,9 @@ public class MainActivity extends Activity {
     private Button importButton;
     private Button copyLogButton;
     private Button testBgVibe;
-    private Button faceButtons;
-    
-    // НОВЫЕ КНОПКИ ДЛЯ БЭКАПА
-    private Button btnBackupFolder;
-    private Button btnBackupNow;
-
+    private Button backupFolderButton;
+    private Button backupNowButton;
+    private Button[] faceButtons;
     private boolean testsVisible = false;
 
     private final Handler uiTick = new Handler(Looper.getMainLooper());
@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        
+
         AppLocation.init(this);
         engine = SyncEngine.get(this);
         AppLocation.autoRefresh(this);
@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
         faceTitle.setTextColor(text);
         root.addView(faceTitle);
 
-        faceButtons = new Button;
+        faceButtons = new Button[3];
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
@@ -469,7 +469,6 @@ public class MainActivity extends Activity {
         });
         root.addView(buzzBox);
 
-        // Кнопки экспорта/импорта (скрыты по умолчанию)
         exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
         exportButton.setOnClickListener(v -> exportSettings());
         exportButton.setVisibility(View.GONE);
@@ -486,26 +485,26 @@ public class MainActivity extends Activity {
         copyLogButton.setVisibility(View.GONE);
         root.addView(copyLogButton);
 
-        // НОВЫЕ КНОПКИ БЭКАПА
-        btnBackupFolder = styledButton("📁 Папка бэкапа", btn, text);
-        btnBackupFolder.setOnClickListener(v -> {
-             // Логика выбора папки для бэкапа (SAF)
-             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-             startActivityForResult(intent, 1001); 
-             log("Выберите папку для сохранения бэкапов");
+        backupFolderButton = styledButton("Папка бэкапа", btn, text);
+        backupFolderButton.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            try {
+                startActivityForResult(intent, REQ_FOLDER);
+            } catch (Exception e) {
+                fail("Не удалось открыть выбор папки: " + e.getMessage());
+            }
         });
-        btnBackupFolder.setVisibility(View.GONE);
-        root.addView(btnBackupFolder);
+        backupFolderButton.setVisibility(View.GONE);
+        root.addView(backupFolderButton);
 
-        btnBackupNow = styledButton("💾 Сделать бэкап сейчас", btn, text);
-        btnBackupNow.setOnClickListener(v -> {
-            // Логика создания бэкапа прямо сейчас
-            String b = Backup.dailyCheck(this);
-            if (b != null) log(b);
-            else log("Бэкап не создан (ошибка или нет данных)");
+        backupNowButton = styledButton("Бэкап сейчас", btn, text);
+        backupNowButton.setOnClickListener(v -> {
+            String r = Backup.runNow(this);
+            log(r);
+            setStatus(r);
         });
-        btnBackupNow.setVisibility(View.GONE);
-        root.addView(btnBackupNow);
+        backupNowButton.setVisibility(View.GONE);
+        root.addView(backupNowButton);
 
         status = new TextView(this);
         status.setTextSize(18);
@@ -581,7 +580,7 @@ public class MainActivity extends Activity {
     }
 
     private void showFacePickDialog(final String mac) {
-        String names = { "DEFAULT", "SPLIT", "STRIPPED", "Только время (циферблат не менять)", "Сбросить на общий" };
+        String[] names = { "DEFAULT", "SPLIT", "STRIPPED", "Только время (циферблат не менять)", "Сбросить на общий" };
         int cur = SyncEngine.faceIndexFor(this, mac);
         String now = SyncEngine.isTimeOnlyMac(this, mac) ? "только время"
                 : (cur >= 0 ? SyncEngine.faceName(cur) + " (персональный)" : "общий");
@@ -640,11 +639,8 @@ public class MainActivity extends Activity {
         importButton.setVisibility(vis);
         copyLogButton.setVisibility(vis);
         testBgVibe.setVisibility(vis);
-        
-        // Включаем видимость кнопок бэкапа вместе с тестами
-        btnBackupFolder.setVisibility(vis);
-        btnBackupNow.setVisibility(vis);
-
+        backupFolderButton.setVisibility(vis);
+        backupNowButton.setVisibility(vis);
         log(testsVisible
                 ? "Доп. кнопки показаны (тесты + бэкап + журнал)"
                 : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
@@ -681,11 +677,14 @@ public class MainActivity extends Activity {
             writeBackup(uri);
         } else if (requestCode == REQ_IMPORT) {
             readBackup(uri);
-        } else if (requestCode == 1001) {
-            // Обработка выбора папки для бэкапа
-            Uri treeUri = data.getData();
-            // Здесь можно сохранить treeUri в SharedPreferences, чтобы потом писать туда файлы
-            log("Папка для бэкапа выбрана: " + treeUri.toString());
+        } else if (requestCode == REQ_FOLDER) {
+            Backup.saveFolder(this, uri);
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+            log("Папка бэкапа выбрана: " + Backup.getFolderName(this));
         }
     }
 
@@ -728,7 +727,7 @@ public class MainActivity extends Activity {
         try {
             InputStream in = getContentResolver().openInputStream(uri);
             if (in == null) { fail("Не удалось открыть файл"); return; }
-            byte buf = new byte;
+            byte[] buf = new byte[65536];
             StringBuilder sb = new StringBuilder();
             int n;
             while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));
@@ -806,31 +805,27 @@ public class MainActivity extends Activity {
     private void syncNow() {
         String mac = macInput.getText().toString().trim().toUpperCase(Locale.US);
         if (mac.length() != 17) { fail("Сначала выберите устройство или введите MAC"); return; }
-        engine.syncOne(mac);
+        engine.clearQueue();
+        engine.queueMac(mac);
+        engine.startQueue(false);
     }
 
     private void syncAll() {
         Set<String> macs = SyncEngine.savedMacs(this);
-        if (macs.isEmpty()) { fail("Нет сохранённых часов"); return; }
-        for (String m : macs) engine.syncOne(m);
+        if (macs.isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
+        engine.clearQueue();
+        for (String m : macs) engine.queueMac(m);
+        log("Синхронизация " + macs.size() + " час(ов)...");
+        engine.startQueue(true);
     }
 
     private boolean hasPermissions() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-                   checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
-                   checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        } else if (Build.VERSION.SDK_INT >= 31) {
-            return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-                   checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
-                   checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        } else {
-            return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT >= 31) {
+            return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
         }
+        return Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private int dp(int px) {
-        return (int) (px * getResources().getDisplayMetrics().density);
-    }
-            }
-            
+    private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
+}
