@@ -161,6 +161,11 @@ public class SyncEngine {
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
+    public static String appVersion(Context c) {
+        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; }
+        catch (Exception e) { return "?"; }
+    }
+
     public static Set<String> savedMacs(Context c) {
         Set<String> out = new LinkedHashSet<>();
         for (String m : prefs(c).getString(KEY_MACS, "").split("\\|")) {
@@ -290,6 +295,7 @@ public class SyncEngine {
             autoMode = auto;
             okCount = 0;
             failCount = 0;
+            emitLog("Open PW Sync, версия сборки: " + appVersion(context));
             processNext();
         });
     }
@@ -346,7 +352,7 @@ public class SyncEngine {
             emitStatus("ERROR: " + why);
             emitLog("FAIL " + currentMac + ": " + why);
             vibrate(150, 2);
-            closeGatt();
+            gracefulDisconnect(why);
             handler.postDelayed(this::processNext, 5000);
         });
     }
@@ -360,7 +366,7 @@ public class SyncEngine {
             emitLog("SYNC OK: " + currentMac);
             emitStatus("Synced " + currentMac);
             vibrate(300, 0);
-            closeGatt();
+            gracefulDisconnect(null);
             handler.postDelayed(this::processNext, 1500);
         });
     }
@@ -391,6 +397,26 @@ public class SyncEngine {
         writeChar = null;
         battChar = null;
         probeQueue.clear();
+    }
+
+    // Штатное завершение сессии: сначала disconnect() — часы видят разрыв
+    // и разблокируют коронку/подсветку, затем close() через короткую задержку.
+    private void gracefulDisconnect(String reason) {
+        if (gatt != null) {
+            try { gatt.disconnect(); } catch (Exception ignored) {}
+            emitLog("Сеанс завершён" + (reason == null ? "" : " (" + reason + ")")
+                    + " — соединение закрывается, часы разблокированы");
+            handler.postDelayed(() -> {
+                if (gatt != null) { try { gatt.close(); } catch (Exception ignored) {} gatt = null; }
+                writeChar = null;
+                battChar = null;
+                probeQueue.clear();
+            }, 400);
+        } else {
+            writeChar = null;
+            battChar = null;
+            probeQueue.clear();
+        }
     }
 
     public void shutdown() { closeGatt(); }
