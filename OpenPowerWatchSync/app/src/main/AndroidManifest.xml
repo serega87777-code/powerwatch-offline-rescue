@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -15,20 +15,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- ДОБАВЛЕНО: точные будильники для вибро-отметок восход/закат -->
-    <!-- SCHEDULE_EXACT_ALARM: Android 12+, тумблер появится в настройках -->
+    <!-- Точные будильники для вибро-отметок восход/закат -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <!-- USE_EXACT_ALARM: Android 13+, выдаётся автоматически, тумблер не нужен -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
-    <application 
-        android:theme="@style/AppTheme" 
-        android:label="Open PW Sync" 
-        android:allowBackup="false" 
+    <application
+        android:theme="@style/AppTheme"
+        android:label="Open PW Sync"
+        android:allowBackup="false"
         android:supportsRtl="true">
-        
+
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -42,7 +40,7 @@
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
-        <!-- ДОБАВЛЕНО: приёмник точных будильников восход/закат -->
+        <!-- Приёмник точных будильников восход/закат -->
         <receiver
             android:name="org.openpowerwatch.sync.AutoSyncWorker$SunAlarmReceiver"
             android:exported="false" />
