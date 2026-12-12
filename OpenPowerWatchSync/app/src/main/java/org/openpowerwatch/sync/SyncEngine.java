@@ -67,8 +67,13 @@ public class SyncEngine {
     public static final String[] FACE_NAMES = { "DEFAULT", "SPLIT", "STRIPPED" };
     private static final byte[] FACE_BYTES = { 0x00, 0x02, 0x01 };
 
-    // Кандидаты на "запрос статуса/заряда". Отправляются ТОЛЬКО при ручном синке.
+        // Кандидаты на "запрос статуса/заряда". Отправляются ТОЛЬКО при ручном синке.
+    // 84 12 — запрос activity/goal-related values (цели, шаги) — главный для звёздочки.
     private static final byte[][] QUERY_PROBES = {
+            {(byte)0x84, 0x12},
+            {(byte)0x84, 0x10},
+            {(byte)0x84, 0x11},
+            {(byte)0x84, 0x13},
             {(byte)0x84, 0x02},
             {(byte)0x84, 0x03},
             {(byte)0x84, 0x04},
