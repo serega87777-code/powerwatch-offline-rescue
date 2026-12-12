@@ -133,6 +133,30 @@ public class SyncEngine {
     public synchronized void setListener(Listener l) { this.listener = l; }
     public synchronized Listener getListener() { return this.listener; }
     public synchronized boolean isBusy() { return busy; }
+        // ---------- Crash Guard: сохранение причины падения ----------
+    public static void installCrashGuard(Context c) {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                String trace = e.getClass().getName() + ": " + e.getMessage() + "\n\n" + sw;
+                prefs(c).edit().putString("last_crash", trace).apply();
+                try {
+                    android.widget.Toast.makeText(c,
+                            "Краш сохранён: " + e.getClass().getSimpleName(),
+                            android.widget.Toast.LENGTH_LONG).show();
+                } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+            if (prev != null) prev.uncaughtException(t, e);
+        });
+    }
+
+    public static String lastCrash(Context c) {
+        return prefs(c).getString("last_crash", null);
+    }
+
+    public static void clearLastCrash(Context c) { prefs(c).edit().remove("last_crash").apply(); }
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
