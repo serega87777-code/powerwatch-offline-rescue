@@ -7,6 +7,7 @@ import android.net.Uri;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -118,9 +119,9 @@ public final class Backup {
             if (folder != null) {
                 try {
                     Uri dir = Uri.parse(folder);
-                    android.net.Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                    Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                             dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
-                    android.net.Uri newDoc = android.provider.DocumentsContract.createDocument(
+                    Uri newDoc = android.provider.DocumentsContract.createDocument(
                             ctx.getContentResolver(), docUri, "application/json", fileName);
                     if (newDoc != null) {
                         OutputStream os = ctx.getContentResolver().openOutputStream(newDoc);
@@ -165,11 +166,11 @@ public final class Backup {
                     .getString(KEY_FOLDER, null);
             if (pending == null || folder == null) return;
             Uri dir = Uri.parse(folder);
-            android.net.Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+            Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                     dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
             for (File f : pending) {
                 try {
-                    android.net.Uri newDoc = android.provider.DocumentsContract.createDocument(
+                    Uri newDoc = android.provider.DocumentsContract.createDocument(
                             ctx.getContentResolver(), docUri, "application/json", f.getName());
                     if (newDoc == null) continue;
                     OutputStream os = ctx.getContentResolver().openOutputStream(newDoc);
@@ -213,5 +214,4 @@ public final class Backup {
             return "";
         }
     }
-              }
-                      
+                                   }
