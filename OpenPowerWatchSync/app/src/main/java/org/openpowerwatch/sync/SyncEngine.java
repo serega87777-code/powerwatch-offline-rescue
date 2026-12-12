@@ -362,8 +362,8 @@ public class SyncEngine {
             else status = "Sync OK (" + okCount + " ok, 0 fail)";
             emitStatus(status);
             handler.post(() -> {
-                Listener l = listener;
-                if (l != null) l.onSyncResult(allOk);
+                    try { Listener l = listener; if (l != null) l.onSyncResult(allOk); } catch (Exception ignored) {}
+
             });
         });
     }
