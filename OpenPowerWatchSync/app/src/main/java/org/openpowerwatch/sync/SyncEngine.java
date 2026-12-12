@@ -723,16 +723,20 @@ public class SyncEngine {
 
         device.connectGatt(context, false, cb);
     }
-                // ==========================================================
+    // ==========================================================
     // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка)
-    // Перебор: 84 02, 81 02, 28 00 40 00..., 01, 00 — безопасны, трубку НЕ гасят.
-    // FF FF FF FF — перезагружает часы. Теперь пробуем родные пакеты часов:
-    // точную копию notify «уведомления включены» (28 00 40 10...) и 92 C9 85 5C.
+    // В рамке (frame) не помогли: 84 02, 81 02, 28 00 40 00...,
+    // 01, 00, родные 28 00 40 10... и 92 C9 85 5C. FF FF FF FF перезагружает часы.
+    // Режим RAW_MODE: слать кандидатов СЫРЫМИ, без base64-рамки,
+    // как часы шлют свои родные notify-пакеты. Вернуть рамку: RAW_MODE = false.
     // ==========================================================
     private static final byte[][] CLEAR_CANDIDATES = {
             {(byte)0x28, 0x00, 0x40, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
-            {(byte)0x92, (byte)0xC9, (byte)0x85, 0x5C}
+            {(byte)0x92, (byte)0xC9, (byte)0x85, 0x5C},
+            {(byte)0x84, 0x02},
+            {(byte)0x81, 0x02}
     };
+    private static final boolean RAW_MODE = true;
 
     private final ArrayDeque<String> clearQueue = new ArrayDeque<>();
     private BluetoothGatt clearGatt = null;
@@ -765,11 +769,11 @@ public class SyncEngine {
             private int retries = 0;
             private boolean awaiting = false;
             private int writeSeq = 0;
-            
+
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                 gg = g;
-                 g.discoverServices();
+                    gg = g;
+                    g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("CLEAR: отключились");
                     try { g.close(); } catch (Exception ignored) {}
@@ -793,7 +797,8 @@ public class SyncEngine {
                     }
                 }
                 if (w == null) { emitLog("CLEAR: нет write-характеристики"); g.disconnect(); return; }
-                emitLog("CLEAR: слушаю notify, начинаю кадры (" + CLEAR_CANDIDATES.length + " шт.)");
+                emitLog("CLEAR: слушаю notify, начинаю кадры (" + CLEAR_CANDIDATES.length
+                        + " шт., " + (RAW_MODE ? "СЫРЫЙ режим" : "рамка frame") + ")");
                 handler.postDelayed(this::sendNext, 600);
             }
 
@@ -807,8 +812,8 @@ public class SyncEngine {
                     return;
                 }
                 byte[] payload = CLEAR_CANDIDATES[idx];
-                emitLog("CLEAR кадр №" + (idx + 1) + ": " + hex(payload));
-                chunks = chunk20(frame(payload));
+                emitLog("CLEAR кадр №" + (idx + 1) + " (" + (RAW_MODE ? "raw" : "frame") + "): " + hex(payload));
+                chunks = RAW_MODE ? chunk20(payload) : chunk20(frame(payload));
                 chunkIdx = 0;
                 retries = 0;
                 handler.postDelayed(this::writeChunk, 60);
@@ -863,7 +868,6 @@ public class SyncEngine {
         };
 
         clearGatt = device.connectGatt(context, false, cb);
-    }
-    
+    }    
         }
                 
