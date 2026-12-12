@@ -80,14 +80,15 @@ public final class SunTimes {
                            solarNoon + (long) (H * 4 * 60000) };
     }
 
-    /** Ближайший будущий восход или закат после момента nowMs. */
+        /** Ближайший будущий восход или закат после момента nowMs (закат — со смещением). */
     public static long nextEvent(long nowMs) {
         long best = -1;
         for (int d = 0; d <= 1; d++) {
             long[] t2 = forDay(nowMs + d * 86400000L);
             if (t2 == null) continue;
             if (t2[0] > nowMs && (best == -1 || t2[0] < best)) best = t2[0];
-            if (t2[1] > nowMs && (best == -1 || t2[1] < best)) best = t2[1];
+            long sunset = t2[1] + SUNSET_OFFSET_MS;
+            if (sunset > nowMs && (best == -1 || sunset < best)) best = sunset;
         }
         return best;
     }
