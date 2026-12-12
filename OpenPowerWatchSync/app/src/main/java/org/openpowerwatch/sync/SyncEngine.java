@@ -124,6 +124,7 @@ public class SyncEngine {
     private BluetoothGattCharacteristic battChar = null;
     private boolean battReadDone = false;
     private boolean queriesSent = false;
+    private int queryLeft = 0;
 
     private volatile byte[] queuedVibePayload = null;
     private volatile int vibeRepeat = 1;
@@ -214,7 +215,7 @@ public class SyncEngine {
         return prefs(c).getInt("batt_" + mac.trim().toUpperCase(Locale.US), -1);
     }
 
-        private void emitStatus(final String s) {
+    private void emitStatus(final String s) {
         handler.post(() -> { try { Listener l = listener; if (l != null) l.onStatus(s); } catch (Exception ignored) {} });
     }
 
@@ -295,6 +296,7 @@ public class SyncEngine {
         battReadDone = false;
         battChar = null;
         queriesSent = false;
+        queryLeft = 0;
         closeGatt();
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
@@ -362,8 +364,7 @@ public class SyncEngine {
             else status = "Sync OK (" + okCount + " ok, 0 fail)";
             emitStatus(status);
             handler.post(() -> {
-                    try { Listener l = listener; if (l != null) l.onSyncResult(allOk); } catch (Exception ignored) {}
-
+                try { Listener l = listener; if (l != null) l.onSyncResult(allOk); } catch (Exception ignored) {}
             });
         });
     }
@@ -568,6 +569,7 @@ public class SyncEngine {
                 }
                 BluetoothGattCharacteristic probe = probeQueue.poll();
                 if (probe != null) {
+                    emitStatus("Опрос характеристик: осталось " + (probeQueue.size() + 1));
                     try {
                         if (gatt.readCharacteristic(probe)) return;
                         emitLog("Probe " + uuidShort(probe.getUuid()) + ": readCharacteristic вернул false");
@@ -577,6 +579,8 @@ public class SyncEngine {
                 }
                 if (!autoMode && !queriesSent && QUERY_PROBES.length > 0) {
                     queriesSent = true;
+                    queryLeft = QUERY_PROBES.length;
+                    emitStatus("BATT PROBE: запросов " + queryLeft);
                     emitLog("BATT PROBE: отправляю " + QUERY_PROBES.length
                             + " запросов, ответы придут по Notify (пауза " + PAUSE_MS + " мс)");
                     for (byte[] q : QUERY_PROBES) {
@@ -590,6 +594,10 @@ public class SyncEngine {
                 return;
             }
             if (next.length == 0) {
+                if (queriesSent && queryLeft > 0) {
+                    queryLeft--;
+                    emitStatus("BATT PROBE: осталось " + queryLeft);
+                }
                 emitLog(queriesSent && pendingWrites.isEmpty() ? "Query pause " + PAUSE_MS + " ms" : "Pause " + PAUSE_MS + " ms");
                 handler.postDelayed(this::drainNext, PAUSE_MS);
                 return;
@@ -600,6 +608,7 @@ public class SyncEngine {
         writeChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
         writeChar.setValue(chunk);
         emitLog("Write chunk: " + hex(chunk));
+        emitStatus("Syncing " + currentMac + " — осталось кадров " + (pendingWrites.size() + pendingChunks.size()));
         writeInProgress = true;
         boolean ok = gatt.writeCharacteristic(writeChar);
         if (!ok) failCurrent("writeCharacteristic returned false");
