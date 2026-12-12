@@ -43,8 +43,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import android.Manifest;
-import android.os.Build;
 
 public class MainActivity extends Activity {
 
@@ -792,7 +790,6 @@ private Button styledButton(String label, int bgColor, int textColor) {
         return Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestNeededPermissions() {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[] {
                     Manifest.permission.POST_NOTIFICATIONS,
