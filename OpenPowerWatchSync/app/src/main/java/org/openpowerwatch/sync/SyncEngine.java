@@ -214,12 +214,12 @@ public class SyncEngine {
         return prefs(c).getInt("batt_" + mac.trim().toUpperCase(Locale.US), -1);
     }
 
-    private void emitStatus(final String s) {
-        handler.post(() -> { Listener l = listener; if (l != null) l.onStatus(s); });
+        private void emitStatus(final String s) {
+        handler.post(() -> { try { Listener l = listener; if (l != null) l.onStatus(s); } catch (Exception ignored) {} });
     }
 
     private void emitLog(final String s) {
-        handler.post(() -> { Listener l = listener; if (l != null) l.onLog(s); });
+        handler.post(() -> { try { Listener l = listener; if (l != null) l.onLog(s); } catch (Exception ignored) {} });
     }
 
     @SuppressLint("MissingPermission")
