@@ -50,7 +50,9 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
+    private static final String CH_STATE = "sync_state";
     private static final int LIVE_NOTIF_ID = 4242;
+    private static final int STATE_NOTIF_ID = 4243;
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
@@ -114,6 +116,9 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(app, "Автосинк (" + kind + "): результат — "
                 + ("ok".equals(state) ? "успех"
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
+
+        // Тихая карточка о результате: только при проблемах, при успехе снимается.
+        notifySyncState(app, state);
 
         // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
         publishSunLive(app);
@@ -272,6 +277,49 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
+    /**
+     * Тихая карточка о результате автосинка: показывается ТОЛЬКО при проблемах
+     * («не все часы» или «ошибка»), чтобы не засыпать уведомлениями при каждом
+     * успешном прогоне. При успехе предыдущая карточка проблем снимается.
+     */
+    private static void notifySyncState(Context ctx, String state) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !nm.areNotificationsEnabled()) return;
+        if ("ok".equals(state)) {
+            nm.cancel(STATE_NOTIF_ID);
+            return;
+        }
+        String text = "partial".equals(state)
+                ? "Прогон завершён частично: не все часы ответили. Подробности в журнале."
+                : "Прогон не удался: часы не синхронизировались. Подробности в журнале.";
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CH_STATE, "Результат автосинка",
+                    NotificationManager.IMPORTANCE_LOW);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+            b = new Notification.Builder(ctx, CH_STATE);
+        } else {
+            b = new Notification.Builder(ctx);
+        }
+        b.setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("Open PW Sync")
+                .setContentText(text)
+                .setAutoCancel(true);
+        try {
+            Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+            if (open != null) {
+                b.setContentIntent(PendingIntent.getActivity(ctx, 0, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            }
+        } catch (Exception ignored) {}
+        nm.notify(STATE_NOTIF_ID, b.build());
+        LogStore.add(ctx, "Карточка результата автосинка: " + text);
+    }
+
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -313,7 +361,7 @@ public class AutoSyncWorker extends Worker {
                         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                         .setContentTitle(title)
                         .setContentText(text)
-                        .setTimeoutAfter(20000)
+                        .setTimeoutAfter(20_000L)
                         .setAutoCancel(true)
                         .build();
             } else {
@@ -341,16 +389,16 @@ public class AutoSyncWorker extends Worker {
 
     // ================== ЖИВАЯ СВОДКА «СОЛНЦЕ» ==================
     // Постоянное (ongoing) беззвучное уведомление с временем ближайших
-    // восхода и заката. ColorOS может показывать его как «живое оповещение»
-    // (капсула у выреза камеры, экран блокировки, AOD) — управление в
-    // Настройки -> Уведомления -> Живые оповещения.
-    // Заголовок — ближайшее событие («Восход» или «Закат»), в тексте —
-    // оба времени и полоска прогресса: днём от восхода к закату,
-    // ночью — от заката к восходу. Полоску двигает лёгкий тик livetick
-    // каждые 15 минут (минимальный интервал WorkManager), без синка и
-    // без вибраций. Времена — те же, по которым звенит отметка
-    // (со сдвигом +5 минут из SunTimes). Также обновляется при
-    // планировании будильника и после каждого автосинка.
+    // восхода и заката. Заголовок — ближайшее событие одним словом
+    // («Восход»/«Закат»), в тексте — оба времени и прогресс дня/ночи
+    // в процентах с полоской. Днём полоска ползёт от восхода к закату,
+    // ночью — от заката к восходу. ColorOS может показывать его как
+    // «живое оповещение» (капсула у выреза камеры, экран блокировки, AOD) —
+    // управление в Настройки -> Уведомления -> Живые оповещения.
+    // Времена показываются те же, по которым звенит отметка
+    // (со сдвигом +5 минут из SunTimes).
+    // Обновляется тиком каждые 15 минут, при планировании будильника
+    // и после каждого автосинка.
 
     private static String hhmm(long t) {
         return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
@@ -603,15 +651,16 @@ public class AutoSyncWorker extends Worker {
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
         scheduleNextSunAlarm(context);
 
-        // Тик живой сводки каждые 15 минут: только обновляет полоску капсулы,
-        // к часам не подключается и батарею не тратит (минимум WorkManager — 15 мин).
+        // Тик живой сводки: каждые 15 минут (минимум WorkManager) молча
+        // обновляет капсулу — полоска прогресса двигается сама.
+        // REPLACE, чтобы не плодились копии при повторном включении.
         try {
             Data data = new Data.Builder().putString(KEY_TYPE, "livetick").build();
             PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(
                     AutoSyncWorker.class, 15, TimeUnit.MINUTES)
                     .setInputData(data)
                     .build();
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            wm.enqueueUniquePeriodicWork(
                     LIVE_TICK_NAME, ExistingPeriodicWorkPolicy.REPLACE, request);
         } catch (Exception ignored) {}
 
