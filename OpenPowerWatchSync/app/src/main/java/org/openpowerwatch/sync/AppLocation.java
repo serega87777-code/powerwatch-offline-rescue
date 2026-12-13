@@ -24,6 +24,11 @@ public final class AppLocation {
     public static final double DEFAULT_LAT = 55.3825;
     public static final double DEFAULT_LON = 39.2342;
 
+    /** Точность, при которой свежий замер считается достаточным и отдаётся сразу. */
+    private static final int GOOD_ACCURACY_M = 30;
+    /** Сколько ждём свежую точку. */
+    private static final long TIMEOUT_MS = 20000;
+
     /** Вызвать один раз при старте приложения. */
     public static void init(Context ctx) {
         appCtx = ctx.getApplicationContext();
@@ -74,16 +79,19 @@ public final class AppLocation {
         }
     }
 
-    /** Колбэк для запроса свежих координат.
-     *  Если error != null и lat == 0 — произошла ошибка (текст в error).
-     *  Если error != null, но координаты есть — отдана устаревшая точка. */
+    /**
+     * Колбэк запроса свежих координат.
+     * note == null — свежий замер со спутников (или хороший сетевой).
+     * note != null и координаты не нулевые — отдался кэш или грубая точка, причина в note.
+     * note != null и координаты нулевые — ничего не получили, причина в note.
+     */
     public interface GpsCallback {
-        void onResult(double lat, double lon, float accuracy, String error);
+        void onResult(double lat, double lon, float accuracy, String note);
     }
 
-    /** Запрашивает свежую GPS-точку. При успехе сохраняет координаты и
-     *  вызывает onResult(широта, долгота, точность в метрах, null).
-     *  Таймаут — 20 секунд, потом отдаётся последняя известная точка. */
+    /** Запрашивает свежую GPS-точку. При успехе сохраняет координаты.
+     *  Логика: слушаем GPS и сеть до 20 секунд; хорошую точность (до 30 м)
+     *  отдаём сразу, грубую — копим и в конце отдаём лучшую. */
     public static void requestCurrent(Context ctx, final GpsCallback cb) {
         try {
             boolean fine = android.os.Build.VERSION.SDK_INT < 23
@@ -96,7 +104,8 @@ public final class AppLocation {
                 cb.onResult(0, 0, 0, "Нет разрешения на местоположение");
                 return;
             }
-            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            final LocationManager lm =
+                    (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) {
                 cb.onResult(0, 0, 0, "Служба местоположения недоступна");
                 return;
@@ -104,15 +113,17 @@ public final class AppLocation {
 
             final Handler handler = new Handler(Looper.getMainLooper());
             final boolean[] done = { false };
+            final Location[] best = { null };
 
             final LocationListener listener = new LocationListener() {
                 @Override public void onLocationChanged(Location loc) {
                     if (done[0] || loc == null) return;
-                    done[0] = true;
-                    handler.removeCallbacksAndMessages(null);
-                    stopUpdates(lm, this);
-                    save(ctx, loc.getLatitude(), loc.getLongitude());
-                    cb.onResult(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy(), null);
+                    if (best[0] == null || loc.getAccuracy() < best[0].getAccuracy()) {
+                        best[0] = loc;
+                    }
+                    if (loc.getAccuracy() <= GOOD_ACCURACY_M && finishBox[0] != null) {
+                        finishBox[0].run();
+                    }
                 }
                 @Override public void onProviderDisabled(String p) {}
                 @Override public void onProviderEnabled(String p) {}
@@ -120,15 +131,31 @@ public final class AppLocation {
                 @Override public void onStatusChanged(String p, int s, android.os.Bundle ex) {}
             };
 
+            final Runnable[] finishBox = new Runnable[1];
+            finishBox[0] = () -> {
+                if (done[0]) return;
+                done[0] = true;
+                handler.removeCallbacksAndMessages(null);
+                try { lm.removeUpdates(listener); } catch (Exception ignored) {}
+                Location b = best[0];
+                if (b != null) {
+                    save(ctx, b.getLatitude(), b.getLongitude());
+                    cb.onResult(b.getLatitude(), b.getLongitude(), b.getAccuracy(), null);
+                }
+            };
+
             boolean any = false;
-            if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0,
-                        listener, Looper.getMainLooper());
-                any = true;
+            try {
+                if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 1f,
+                            listener, Looper.getMainLooper());
+                    any = true;
+                }
+            } catch (Exception ignored) {
             }
             try {
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0, 0,
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 1f,
                             listener, Looper.getMainLooper());
                     any = true;
                 }
@@ -136,11 +163,11 @@ public final class AppLocation {
             }
 
             if (!any) {
-                Location best = bestLastKnown(lm);
-                if (best != null) {
-                    save(ctx, best.getLatitude(), best.getLongitude());
-                    cb.onResult(best.getLatitude(), best.getLongitude(),
-                            best.getAccuracy(), "GPS выключен, отдана последняя известная точка");
+                Location c = bestLastKnown(lm);
+                if (c != null) {
+                    save(ctx, c.getLatitude(), c.getLongitude());
+                    cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
+                            "GPS и сеть выключены, отдана последняя известная точка");
                 } else {
                     cb.onResult(0, 0, 0, "GPS и сеть выключены, кэша нет");
                 }
@@ -150,25 +177,25 @@ public final class AppLocation {
             handler.postDelayed(() -> {
                 if (done[0]) return;
                 done[0] = true;
-                stopUpdates(lm, listener);
-                Location best = bestLastKnown(lm);
-                if (best != null) {
-                    save(ctx, best.getLatitude(), best.getLongitude());
-                    cb.onResult(best.getLatitude(), best.getLongitude(),
-                            best.getAccuracy(), "Свежей точки нет за 20 с, отдан кэш");
+                try { lm.removeUpdates(listener); } catch (Exception ignored) {}
+                Location b = best[0];
+                if (b != null) {
+                    save(ctx, b.getLatitude(), b.getLongitude());
+                    cb.onResult(b.getLatitude(), b.getLongitude(), b.getAccuracy(),
+                            "свежая точка получена, но точность грубая (сеть, не спутники)");
                 } else {
-                    cb.onResult(0, 0, 0, "За 20 с координаты не получены — выйдите на открытое небо");
+                    Location c = bestLastKnown(lm);
+                    if (c != null) {
+                        save(ctx, c.getLatitude(), c.getLongitude());
+                        cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
+                                "спутники не пойманы за 20 с, отдан кэш (последняя известная точка)");
+                    } else {
+                        cb.onResult(0, 0, 0, "За 20 с координаты не получены — выйдите на открытое небо");
+                    }
                 }
-            }, 20000);
+            }, TIMEOUT_MS);
         } catch (Exception e) {
             cb.onResult(0, 0, 0, "Ошибка GPS: " + e.getMessage());
-        }
-    }
-
-    private static void stopUpdates(LocationManager lm, LocationListener l) {
-        try {
-            for (String pr : lm.getAllProviders()) lm.removeUpdates(l);
-        } catch (Exception ignored) {
         }
     }
 
@@ -182,4 +209,4 @@ public final class AppLocation {
     }
 
     private AppLocation() {}
-                                          }
+                             }
