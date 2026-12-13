@@ -41,6 +41,7 @@ public class AutoSyncWorker extends Worker {
     private static final String NIGHT_WORK_NAME = "powerwatch-backup-0100";
     private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
+    private static final String LIVE_TICK_NAME = "powerwatch-live-tick";
     private static final String KEY_TYPE = "type";
     private static final String KEY_TIME = "scheduled_time";
     private static final String KEY_LAST_MARK = "last_sun_mark";
@@ -65,6 +66,12 @@ public class AutoSyncWorker extends Worker {
     public Result doWork() {
         Context app = getApplicationContext();
         String kind = eventKind();
+
+        // Тик живой сводки: только двигает полоску, к часам не подключается.
+        if (kind.equals("livetick")) {
+            publishSunLive(app);
+            return Result.success();
+        }
 
         long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
 
@@ -336,9 +343,14 @@ public class AutoSyncWorker extends Worker {
     // Постоянное (ongoing) беззвучное уведомление с временем ближайших
     // восхода и заката. ColorOS может показывать его как «живое оповещение»
     // (капсула у выреза камеры, экран блокировки, AOD) — управление в
-    // Настройки -> Уведомления -> Живые оповещения. Времена показываются
-    // те же, по которым звенит отметка (со сдвигом +5 минут из SunTimes).
-    // Обновляется при планировании будильника и после каждого автосинка.
+    // Настройки -> Уведомления -> Живые оповещения.
+    // Заголовок — ближайшее событие («Восход» или «Закат»), в тексте —
+    // оба времени и полоска прогресса: днём от восхода к закату,
+    // ночью — от заката к восходу. Полоску двигает лёгкий тик livetick
+    // каждые 15 минут (минимальный интервал WorkManager), без синка и
+    // без вибраций. Времена — те же, по которым звенит отметка
+    // (со сдвигом +5 минут из SunTimes). Также обновляется при
+    // планировании будильника и после каждого автосинка.
 
     private static String hhmm(long t) {
         return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
@@ -355,13 +367,40 @@ public class AutoSyncWorker extends Worker {
         long sunset = SunTimes.nextSunset(now);
         if (sunrise == -1 && sunset == -1) return;
 
+        // Короткий заголовок капсулы: ближайшее событие одним словом.
+        String title;
+        if (sunrise != -1 && sunset != -1) title = (sunrise < sunset) ? "Восход" : "Закат";
+        else if (sunrise != -1) title = "Восход";
+        else title = "Закат";
+
         StringBuilder sb = new StringBuilder();
         if (sunrise != -1) sb.append("Восход ").append(hhmm(sunrise));
         if (sunset != -1) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append("Закат ").append(hhmm(sunset));
         }
-        String text = sb.toString();
+        String base = sb.toString();
+
+        // Прогресс: днём — от восхода к закату, ночью — от заката к восходу.
+        int pct = -1;
+        boolean isDay = (sunrise != -1 && sunset != -1 && now > sunrise && now < sunset);
+        long start = -1, end = -1;
+        if (isDay) {
+            start = SunTimes.nextSunrise(now - 24L * 3600_000L); // самый свежий восход
+            end = sunset;
+        } else if (sunrise != -1) {
+            start = SunTimes.nextSunset(now - 24L * 3600_000L);  // самый свежий закат
+            end = sunrise;
+        }
+        if (start != -1 && end != -1 && start < now && now < end && end > start) {
+            pct = (int) ((now - start) * 100L / (end - start));
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+        }
+
+        String text = (pct >= 0)
+                ? base + " · " + (isDay ? "день" : "ночь") + " " + pct + "%"
+                : base;
 
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -376,11 +415,12 @@ public class AutoSyncWorker extends Worker {
             b = new Notification.Builder(ctx);
         }
         b.setSmallIcon(android.R.drawable.ic_menu_today)
-                .setContentTitle("Солнце")
+                .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
+        if (pct >= 0) b.setProgress(100, pct, false);
         try {
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -389,7 +429,15 @@ public class AutoSyncWorker extends Worker {
             }
         } catch (Exception ignored) {}
         nm.notify(LIVE_NOTIF_ID, b.build());
-        LogStore.add(ctx, "Живая сводка обновлена: " + text);
+
+        // В журнал пишем только когда меняются сами времена — иначе тик заспамит журнал.
+        android.content.SharedPreferences sp =
+                ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        String prevText = sp.getString("last_live_text", null);
+        if (!base.equals(prevText)) {
+            sp.edit().putString("last_live_text", base).apply();
+            LogStore.add(ctx, "Живая сводка обновлена: " + base);
+        }
     }
 
     public static void testBackgroundVibe(Context context) {
@@ -554,7 +602,20 @@ public class AutoSyncWorker extends Worker {
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
         scheduleNextSunAlarm(context);
-        LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату");
+
+        // Тик живой сводки каждые 15 минут: только обновляет полоску капсулы,
+        // к часам не подключается и батарею не тратит (минимум WorkManager — 15 мин).
+        try {
+            Data data = new Data.Builder().putString(KEY_TYPE, "livetick").build();
+            PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(
+                    AutoSyncWorker.class, 15, TimeUnit.MINUTES)
+                    .setInputData(data)
+                    .build();
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    LIVE_TICK_NAME, ExistingPeriodicWorkPolicy.REPLACE, request);
+        } catch (Exception ignored) {}
+
+        LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату + тик сводки каждые 15 мин");
     }
 
     private static void scheduleFixedBackup(Context context, String workName, int hour) {
@@ -598,6 +659,7 @@ public class AutoSyncWorker extends Worker {
         wm.cancelUniqueWork(NIGHT_WORK_NAME);
         wm.cancelUniqueWork(MORNING_WORK_NAME);
         wm.cancelUniqueWork(SUN_WORK_NAME);
+        wm.cancelUniqueWork(LIVE_TICK_NAME);
         try {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am != null) am.cancel(sunPendingIntent(context, System.currentTimeMillis()));
