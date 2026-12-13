@@ -792,6 +792,7 @@ public class MainActivity extends Activity {
         importButton.setVisibility(vis);
         copyLogButton.setVisibility(vis);
         testBgVibe.setVisibility(vis);
+        testColor.setVisibility(vis);
         backupFolderButton.setVisibility(vis);
         backupNowButton.setVisibility(vis);
         log(testsVisible
