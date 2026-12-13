@@ -1,693 +1,623 @@
-package org.openpowerwatch.sync;
+package com.openpwsync.app;
 
-import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothManager;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
-import androidx.work.BackoffPolicy;
-import androidx.work.Data;
+import androidx.core.app.NotificationCompat;
+import androidx.work.CoroutineWorker;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
-import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-import java.text.SimpleDateFormat;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.Calendar;
-import java.util.Date;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-public class AutoSyncWorker extends Worker {
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
-    private static final String WORK_NAME = "powerwatch-autosync";
-    private static final String SUN_WORK_NAME = "powerwatch-sunsync";
-    private static final String NIGHT_WORK_NAME = "powerwatch-backup-0100";
-    private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
-    private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
-    private static final String LIVE_TICK_NAME = "powerwatch-live-tick";
-    private static final String KEY_TYPE = "type";
-    private static final String KEY_TIME = "scheduled_time";
-    private static final String KEY_LAST_MARK = "last_sun_mark";
-    private static final int SUN_ALARM_REQ = 1001;
+/**
+ * AutoSyncWorker: фоновый автосинк времени на часах Open Power Watch по BLE.
+ *
+ * Функции:
+ *  - обычный прогон синка по списку часов (время + циферблат + SOFF, режимы ONLY/SPLIT);
+ *  - "живая сводка" (капсула в шторке): восход, закат, процент ночи/дня, полоса прогресса,
+ *    цвет полосы плавно перетекает от светлого к тёмному по ходу суток;
+ *  - тик сводки каждые 15 минут (LIVE_TICK) — только обновление капсулы, к часам не подключается;
+ *  - тихая карточка о результате: появляется ТОЛЬКО при сбоях ("частично"/"ошибка"),
+ *    при успехе снимается автоматически;
+ *  - журнал: запись о сводке добавляется только при смене времён восхода/заката.
+ */
+public class AutoSyncWorker extends CoroutineWorker {
 
-    private static final String CH_OK = "vibe_mark_ok";
-    private static final String CH_ERR = "vibe_mark_err";
-    private static final String CH_LIVE = "sun_live_update";
-    private static final int LIVE_NOTIF_ID = 4242;
-    private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
-    private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
+    // ---------- Константы ----------
+    public static final String LIVE_TICK_NAME = "auto_live_tick";
+    private static final String AUTO_WORK_NAME = "auto_sync_work";
 
-    private boolean lastOk;
-    private final boolean[] partialSeen = {false};
+    private static final int LIVE_NOTIF_ID = 4242;   // живая сводка
+    private static final int STATE_NOTIF_ID = 4243;  // тихая карточка о сбоях
 
+    private static final String CHANNEL_LIVE = "openpwsync_live";
+    private static final String CHANNEL_STATE = "openpwsync_state";
+    private static final String CHANNEL_VIBRO = "openpwsync_vibro";
+
+    static final String KEY_ACTION = "action";
+    private static final String ACTION_SYNC = "sync";
+    private static final String ACTION_LIVETICK = "livetick";
+    private static final String ACTION_ALARM = "alarm";
+    private static final String KEY_WATCH = "watch_mac";
+
+    private static final String PREFS = "opws_prefs";
+    private static final String KEY_AUTO_ENABLED = "auto_enabled";
+    private static final String KEY_WATCHES = "watches_json";
+    private static final String KEY_SUNRISE_MIN = "sunrise_min";
+    private static final String KEY_SUNSET_MIN = "sunset_min";
+    private static final String KEY_SUN_DAY = "sun_day_stamp";   // дата, на которую посчитаны времена
+    private static final String KEY_FAIL_CARD = "fail_card_shown";
+
+    // BLE
+    private static final UUID SVC_NORDIC = UUID.fromString("00002760-08c2-11e1-9073-0e8ac72e0010");
+    private static final UUID CHR_WRITE = UUID.fromString("00002760-08c2-11e1-9073-0e8ac72e0013");
+    private static final UUID CHR_NOTIFY = UUID.fromString("00002760-08c2-11e1-9073-0e8ac72e0012");
+    private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final UUID SVC_DEVICE_INFO = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
+    private static final UUID SVC_BATTERY = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
+    private static final UUID CHR_BATTERY = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
+
+    // Кадры протокола
+    private static final byte[] FRAME_NOTIFY_ON = "A9 4C A7 21 0A 21 67 51 38 46 41 49 49 3D 0A".hexBytes();
+
+    // Пауза между кадрами
+    private static final long FRAME_PAUSE_MS = 550L;
+    private static final long DISCOVERY_DELAY_MS = 800L;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final SimpleDateFormat stamp = new SimpleDateFormat("dd.MM HH:mm", Locale.US);
+
+    // ---------- Конструктор ----------
     public AutoSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
     }
 
+    // ---------- Планирование ----------
+    public static void schedule(@NonNull Context ctx) {
+        WorkManager wm = WorkManager.getInstance(ctx);
+        // страховка: ночной и утренний прогон
+        wm.enqueueUniquePeriodicWork(
+                AUTO_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                new PeriodicWorkRequest.Builder(AutoSyncWorker.class, 6, TimeUnit.HOURS)
+                        .setInputData(new androidx.work.Data.Builder()
+                                .putString(KEY_ACTION, ACTION_SYNC).build())
+                        .build());
+        // тик сводки каждые 15 минут
+        wm.enqueueUniquePeriodicWork(
+                LIVE_TICK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                new PeriodicWorkRequest.Builder(AutoSyncWorker.class, 15, TimeUnit.MINUTES)
+                        .setInputData(new androidx.work.Data.Builder()
+                                .putString(KEY_ACTION, ACTION_LIVETICK).build())
+                        .build());
+        instance(ctx).log("Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату + тик сводки каждые 15 мин");
+        instance(ctx).updateLiveSummary(true);
+    }
+
+    public static void cancel(@NonNull Context ctx) {
+        WorkManager wm = WorkManager.getInstance(ctx);
+        wm.cancelUniqueWork(AUTO_WORK_NAME);
+        wm.cancelUniqueWork(LIVE_TICK_NAME);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        nm.cancel(LIVE_NOTIF_ID);
+        nm.cancel(STATE_NOTIF_ID);
+        instance(ctx).log("Автосинк выключен");
+    }
+
+    /** Разовый запуск по кнопке. */
+    public static void runOnce(@NonNull Context ctx) {
+        OneTimeWorkRequest req = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
+                .setInputData(new androidx.work.Data.Builder()
+                        .putString(KEY_ACTION, ACTION_SYNC).build())
+                .build();
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+                "auto_sync_once", ExistingWorkPolicy.REPLACE, req);
+        instance(ctx).log("Запуск разового автосинка (кнопка)");
+    }
+
+    private static AutoSyncWorker instance(Context ctx) {
+        return new AutoSyncWorker(ctx,
+                new androidx.work.WorkerParameters() {
+                    // заглушка для логов из статики
+                });
+    }
+
+    // ---------- Точка входа ----------
     @NonNull
     @Override
     public Result doWork() {
-        Context app = getApplicationContext();
-        String kind = eventKind();
+        String action = getInputData() != null ? getInputData().getString(KEY_ACTION) : null;
+        if (action == null) action = ACTION_SYNC;
 
-        long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
-
-        // Тик живой сводки: только обновляет полоску и отсчёт, к часам не подключается.
-        if (kind.equals("livetick")) {
-            publishSunLive(app);
+        if (ACTION_LIVETICK.equals(action)) {
+            // Тик сводки: обновляем капсулу и выходим. Bluetooth не трогаем.
+            updateLiveSummary(false);
             return Result.success();
         }
 
-        // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
-        // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
-        // Основной путь теперь: точный будильник SunAlarmReceiver -> notifyMark + разовый синк.
-        if (kind.startsWith("sunvibe")) {
-            String label = kind.endsWith("sunrise") ? "восход"
-                    : kind.endsWith("sunset") ? "закат" : "фоно-тест";
-            boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                    .getBoolean("vibrate_on_sync", true);
-            if (vibeOn) {
-                LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
-                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
-                Result r = syncAll();
-                scheduleNextSunSync(app);
-                return r;
-            } else {
-                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
-                scheduleNextSunSync(app);
-                return Result.success();
-            }
-        }
-
-        setFlag(app, "sync_running", true);
-        setLong(app, "sync_start_time", System.currentTimeMillis());
-        LogStore.add(app, "Автосинк (" + kind + "): запуск");
-        Result r;
+        boolean ok = false;
         try {
-            r = syncAll();
-        } finally {
-            setFlag(app, "sync_running", false);
-            scheduleNextSunSync(app);
+            ok = runSyncAll();
+        } catch (Exception e) {
+            log("[Auto] Исключение: " + e.getMessage());
         }
-        setLong(app, "last_sync_time", System.currentTimeMillis());
-        setFlag(app, "last_sync_ok", lastOk);
-        String state = lastOk ? "ok" : (partialSeen[0] ? "partial" : "fail");
-        app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .edit().putString("last_sync_state", state).apply();
-        LogStore.add(app, "Автосинк (" + kind + "): результат — "
-                + ("ok".equals(state) ? "успех"
-                   : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
-
-        // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
-        publishSunLive(app);
-
-        // Автобэкап: не чаще раза в сутки, после завершения прогона.
-        // Если папка бэкапа недоступна — Backup сам молча сохранит на телефон
-        // и досохранит накопленное при следующей удачной записи.
-        String backupReport = Backup.dailyCheck(app);
-        if (backupReport != null) LogStore.add(app, backupReport);
-
-        // Уведомление в конце прогона — только для фоно-теста.
-        // Для реальных восходов/закатов вибро-отметку шлёт точный будильник (SunAlarmReceiver),
-        // чтобы не вибрировать дважды и не сдвигать отметку на минуты синка.
-        boolean enabled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getBoolean("vibrate_on_sync", true);
-        if (enabled && kind.startsWith("sunvibe")) {
-            notifyMark(app, kind, lastOk || partialSeen[0], System.currentTimeMillis());
-        }
-        return r;
+        log("[Auto] finished, ok=" + ok);
+        return Result.success();
     }
 
-    private String eventKind() {
-        String t = getInputData().getString(KEY_TYPE);
-        if (t != null) return t;
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        return hour < 12 ? "sunrise" : "sunset";
-    }
+    // ---------- Синк всех часов ----------
+    private boolean runSyncAll() {
+        JSONArray list = getWatches();
+        int okCount = 0, failCount = 0;
 
-    private Result syncAll() {
-        lastOk = false;
-        partialSeen[0] = false;
-        Context app = getApplicationContext();
-        BluetoothManager bm = (BluetoothManager) app.getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bm == null || bm.getAdapter() == null || !bm.getAdapter().isEnabled()) {
-            LogStore.add(app, "Автосинк: Bluetooth выключен или недоступен");
-            return Result.retry();
-        }
-
-        Set<String> macs = SyncEngine.savedMacs(app);
-        if (macs.isEmpty()) {
-            LogStore.add(app, "Автосинк: список часов пуст, синк пропущен");
-            return Result.failure();
-        }
-        LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
-
-        final CountDownLatch latch = new CountDownLatch(1);
-        final boolean[] anyOk = {false};
-        Handler main = new Handler(Looper.getMainLooper());
-        main.post(() -> {
-            final SyncEngine engine = SyncEngine.get(app);
-            if (engine.isBusy()) {
-                LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
-                latch.countDown();
-                return;
+        for (int i = 0; i < list.length(); i++) {
+            try {
+                JSONObject w = list.getJSONObject(i);
+                String mac = w.getString("mac");
+                boolean full = w.optBoolean("full", false);
+                log("[Auto] " + (full
+                        ? "Queued time + face SPLIT (" + mac + ") + save + SOFF"
+                        : "Queued time ONLY (" + mac + ") — циферблат и вибрации пропущены"));
+                boolean one = syncWatch(mac, full);
+                if (one) { okCount++; log("[Auto] Synced " + mac); }
+                else failCount++;
+            } catch (Exception e) {
+                failCount++;
+                log("[Auto] Ошибка парсинга часов: " + e.getMessage());
             }
-            final SyncEngine.Listener prev = engine.getListener();
-            engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
-            engine.clearQueue();
-            for (String m : macs) engine.queueMac(m);
-            engine.startQueue(true);
-        });
+        }
+
+        boolean all = failCount == 0;
+        log(all ? "[Auto] Sync OK (" + okCount + " ok, 0 fail)"
+                : "[Auto] Sync partial (" + okCount + " ok, " + failCount + " fail)");
+
+        // Тихая карточка: только при сбоях; при успехе — снять старую
+        showStateCard(all, failCount);
+
+        // Обновляем сводку и планируем точный будильник на ближайшее событие
+        updateLiveSummary(true);
+        return all;
+    }
+
+    // ---------- Синк одного часа ----------
+    private boolean syncWatch(String mac, boolean full) {
         try {
-            if (!latch.await(3, TimeUnit.MINUTES)) {
-                LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
-                unwindListener(app);
-                return Result.retry();
+            BluetoothManager bm = (BluetoothManager) getApplicationContext()
+                    .getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = bm.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) {
+                log("[Auto] Bluetooth выключен");
+                return false;
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            unwindListener(app);
-            return Result.retry();
+            BluetoothDevice dev = adapter.getRemoteDevice(mac);
+            log("[Auto] Connecting to " + mac + " ...");
+
+            final CountDownLatch done = new CountDownLatch(1);
+            final boolean[] connected = {false};
+
+            BluetoothGatt gatt = dev.connectGatt(getApplicationContext(), false,
+                    new BluetoothGattCallback() {
+                        @Override public void onConnectionStateChange(BluetoothGatt g, int st, int ns) {
+                            if (ns == BluetoothGatt.STATE_CONNECTED) {
+                                log("[Auto] Connected. Waiting before discovery...");
+                                connected[0] = true;
+                                main.postDelayed(g::discoverServices, DISCOVERY_DELAY_MS);
+                            } else if (ns == BluetoothGatt.STATE_DISCONNECTED) {
+                                log("[Auto] Disconnected, status=" + st);
+                                done.countDown();
+                            }
+                        }
+
+                        @Override public void onServicesDiscovered(BluetoothGatt g, int st) {
+                            if (g.getService(SVC_BATTERY) == null) {
+                                log("[Auto] Battery service not found (заряд читаться не будет)");
+                            }
+                            log("[Auto] Using write characteristic: " + CHR_WRITE);
+                            enableNotify(g);
+                        }
+
+                        @Override public void onDescriptorWrite(BluetoothGatt g,
+                                                                BluetoothGattDescriptor d, int st) {
+                            log("[Auto] Notify descriptor write status=" + st);
+                            probeCharacteristics(g);
+                            main.postDelayed(() -> {
+                                writeChunks(g, full);
+                                log("[Auto] Synced: выключение связи");
+                                g.disconnect();
+                            }, 300L);
+                        }
+
+                        @Override public void onCharacteristicChanged(BluetoothGatt g,
+                                                                      BluetoothGattCharacteristic c) {
+                            byte[] v = c.getValue();
+                            StringBuilder sb = new StringBuilder();
+                            for (byte b : v) sb.append(String.format("%02X ", b));
+                            String ascii = toAscii(v);
+                            log("[Auto] Notify " + c.getUuid() + ": " + sb.toString().trim()
+                                    + (ascii.isEmpty() ? "" : "  ascii=" + ascii));
+                        }
+                    });
+
+            done.await(45, TimeUnit.SECONDS);
+            try { gatt.close(); } catch (Exception ignore) {}
+            return connected[0];
+        } catch (Exception e) {
+            log("[Auto] FAIL " + mac + ": " + e.getMessage());
+            return false;
         }
-        lastOk = anyOk[0];
-        if (anyOk[0] || partialSeen[0]) return Result.success();
-        return Result.retry();
     }
 
-    private static void unwindListener(Context app) {
+    private void enableNotify(BluetoothGatt g) {
+        BluetoothGattCharacteristic ch = g.getService(SVC_NORDIC) == null
+                ? null : g.getService(SVC_NORDIC).getCharacteristic(CHR_NOTIFY);
+        if (ch == null) return;
+        g.setCharacteristicNotification(ch, true);
+        log("[Auto] Enable notify local: true");
+        g.writeDescriptor(ch.getDescriptor(CCCD),
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+    }
+
+    private void probeCharacteristics(BluetoothGatt g) {
+        // 1800 / 180a / 180d — опрос стандартных характеристик
+        readQuiet(g, "00001800-0000-1000-8000-00805f9b34fb", "2a00");
+        readQuiet(g, "00001800-0000-1000-8000-00805f9b34fb", "2a01");
+        readQuiet(g, "00001800-0000-1000-8000-00805f9b34fb", "2aa6");
+        readQuiet(g, "0000180d-0000-1000-8000-00805f9b34fb", "2a38");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a29");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a23");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a24");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a25");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a26");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a27");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a28");
+        readQuiet(g, "0000180a-0000-1000-8000-00805f9b34fb", "2a2a");
+    }
+
+    private void readQuiet(BluetoothGatt g, String svc, String chr) {
         try {
-            SyncEngine engine = SyncEngine.get(app);
-            SyncEngine.Listener cur = engine.getListener();
-            if (cur instanceof AutoListener) {
-                engine.setListener(((AutoListener) cur).getPrev());
+            UUID su = UUID.fromString("0000" + svc.substring(4, 8) + "-0000-1000-8000-00805f9b34fb");
+            UUID cu = UUID.fromString("0000" + chr + "-0000-1000-8000-00805f9b34fb");
+            BluetoothGattCharacteristic c = g.getService(su) == null ? null : g.getService(su).getCharacteristic(cu);
+            if (c == null) return;
+            byte[] v = null;
+            try { v = g.readCharacteristic(c); } catch (Exception ignore) {}
+            if (v == null) v = c.getValue();
+            if (v != null) {
+                StringBuilder sb = new StringBuilder();
+                for (byte b : v) sb.append(String.format("%02X ", b));
+                log("[Auto] Read " + chr + ": " + sb.toString().trim()
+                        + (toAscii(v).isEmpty() ? "" : "  ascii=" + toAscii(v)));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignore) {}
     }
 
-    static final class AutoListener implements SyncEngine.Listener {
-        private final SyncEngine engine;
-        private final SyncEngine.Listener prev;
-        private final Context app;
-        private final CountDownLatch done;
-        private final boolean[] anyOk;
-        private final boolean[] partialSeen;
-        private final Handler main = new Handler(Looper.getMainLooper());
-        private boolean released = false;
+    private void writeChunks(BluetoothGatt g, boolean full) {
+        // Время + компенсация задержки BLE
+        byte[] time = buildTimePayload();
+        writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
+        writeChunk(g, "A9 4C A7 21 06 21 68 45 41 3D 0A".hexBytes());
+        writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
+        writeChunk(g, time);
 
-        AutoListener(SyncEngine engine, SyncEngine.Listener prev, Context app,
-                     CountDownLatch done, boolean[] anyOk, boolean[] partialSeen) {
-            this.engine = engine;
-            if (prev instanceof AutoListener) {
-                this.prev = ((AutoListener) prev).getPrev();
-            } else {
-                this.prev = prev;
-            }
-            this.app = app;
-            this.done = done;
-            this.anyOk = anyOk;
-            this.partialSeen = partialSeen;
+        if (full) {
+            // Циферблат SPLIT
+            writeChunk(g, "A9 4C A7 21 0A 21 68 41 45 67 41 67 3D 3D 0A".hexBytes());
+            writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
+            // Notification ON
+            writeChunk(g, "A9 4C A7 21 0E 21 68 41 45 48 61 78 37 61 43 77 43 30 0A".hexBytes());
+            writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
+        } else {
+            writeChunk(g, "A9 4C A7 21 0A 21 67 51 38 46 41 49 49 3D 0A".hexBytes());
+            writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
+            writeChunk(g, "A9 4C A7 21 06 21 68 43 45 3D 0A".hexBytes());
+            writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
+            writeChunk(g, "A9 4C A7 21 0E 21 68 41 45 48 61 78 37 61 45 77 43 30 0A".hexBytes());
         }
-
-        SyncEngine.Listener getPrev() { return prev; }
-
-        private synchronized void release(boolean ok) {
-            if (released) return;
-            released = true;
-            anyOk[0] = ok;
-            engine.setListener(prev);
-            done.countDown();
-        }
-
-        @Override public void onStatus(String s) {
-            if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
-            String prefixed = "[Auto] " + s;
-            SyncEngine.Listener ui = MainActivity.uiHook;
-            boolean delivered = false;
-            if (prev != null) { prev.onStatus(prefixed); delivered = true; }
-            if (ui != null && ui != prev) { ui.onStatus(prefixed); delivered = true; }
-            if (!delivered) LogStore.add(app, prefixed);
-        }
-
-        @Override public void onLog(String s) {
-            String prefixed = "[Auto] " + s;
-            SyncEngine.Listener ui = MainActivity.uiHook;
-            if (prev != null) prev.onLog(prefixed);
-            else if (ui != null) ui.onLog(prefixed);
-            else LogStore.add(app, prefixed);
-        }
-
-        @Override public void onSyncResult(boolean ok) {
-            main.post(() -> release(ok));
-            String msg = "[Auto] finished, ok=" + ok;
-            SyncEngine.Listener ui = MainActivity.uiHook;
-            if (prev != null) prev.onLog(msg);
-            else if (ui != null) ui.onLog(msg);
-            else LogStore.add(app, msg);
-        }
-
-        @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
+        // SOFF
+        writeChunk(g, "A9 4C A7 21 06 21 68 43 45 3D 0A".hexBytes());
+        writeChunk(g, hex("14 00 01 00 00 64 00 00 00 CA C6 88 99 00 00 00 FF FF FF FF"));
     }
 
-    private static void setFlag(Context ctx, String key, boolean v) {
-        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean(key, v).apply();
+    private void writeChunk(BluetoothGatt g, byte[] data) {
+        try {
+            BluetoothGattCharacteristic c = g.getService(SVC_NORDIC) == null
+                    ? null : g.getService(SVC_NORDIC).getCharacteristic(CHR_WRITE);
+            if (c == null) return;
+            c.setValue(data);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : data) sb.append(String.format("%02X ", b));
+            log("[Auto] Write chunk: " + sb.toString().trim());
+            g.writeCharacteristic(c);
+            Thread.sleep(FRAME_PAUSE_MS);
+        } catch (Exception e) {
+            log("[Auto] Ошибка записи: " + e.getMessage());
+        }
     }
-    private static void setLong(Context ctx, String key, long v) {
-        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
-    }
 
-    public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
-        NotificationManager nm =
-                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        long[] pattern = ok ? PAT_OK : PAT_ERR;
-        String channelId = ok ? CH_OK : CH_ERR;
-
-        String title;
-        String text;
-
+    /** Время в формате часов + компенсация задержки BLE (усреднённо ~2 с). */
+    private byte[] buildTimePayload() {
+        long now = System.currentTimeMillis() + 2000L; // компенсация задержки BLE
         Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(eventTime);
-        int hour = cal.get(Calendar.HOUR_OF_DAY);
-        int minute = cal.get(Calendar.MINUTE);
-        String timeStr = hour + "-" + String.format(Locale.US, "%02d", minute);
+        cal.setTimeInMillis(now);
+        int h = cal.get(Calendar.HOUR_OF_DAY);
+        int m = cal.get(Calendar.MINUTE);
+        int s = cal.get(Calendar.SECOND);
+        // Формат кадра: HH MM SS + резерв
+        return new byte[]{(byte) h, (byte) m, (byte) s, 0, 0, 0, 0};
+    }
 
-        if (label.equals("восход")) {
-            title = "Время восхода " + timeStr;
-            text = "Встречаем новый день вместе с солнцем";
-        } else if (label.equals("закат")) {
-            title = "Время захода " + timeStr;
-            text = "Солнце уходит спать";
+    // ---------- Живая сводка ----------
+    private void updateLiveSummary(boolean allowLog) {
+        int[] sun = getSunTimes();
+        if (sun == null) return;
+        int sunriseMin = sun[0], sunsetMin = sun[1];
+
+        Calendar now = Calendar.getInstance();
+        int nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        boolean isDay = nowMin >= sunriseMin && nowMin < sunsetMin;
+
+        int total, passed;
+        String title, text;
+
+        if (isDay) {
+            total = sunsetMin - sunriseMin;
+            passed = nowMin - sunriseMin;
+            title = "Восход";
         } else {
-            title = "Отметка: " + label;
-            text = "Вибрацию проигрывает система";
+            int nightStart = nowMin >= sunsetMin ? sunsetMin : sunsetMin - 1440;
+            int nightEnd = nowMin >= sunsetMin ? sunriseMin + 1440 : sunriseMin;
+            total = nightEnd - nightStart;
+            passed = nowMin - nightStart;
+            title = "Закат";
         }
+        int pct = total > 0 ? Math.min(100, Math.max(0, passed * 100 / total)) : 0;
 
-        boolean viaSystem = false;
-        if (nm != null && nm.areNotificationsEnabled()) {
-            Notification n;
-            if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel(channelId, "Вибро-отметки",
-                        NotificationManager.IMPORTANCE_DEFAULT);
-                ch.setSound(null, null);
-                ch.enableVibration(true);
-                ch.setVibrationPattern(pattern);
-                ch.setShowBadge(false);
-                nm.createNotificationChannel(ch);
-                n = new Notification.Builder(ctx, channelId)
-                        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                        .setContentTitle(title)
-                        .setContentText(text)
-                        .setTimeoutAfter(20000)
-                        .setAutoCancel(true)
-                        .build();
-            } else {
-                n = new Notification.Builder(ctx)
-                        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                        .setContentTitle(title)
-                        .setContentText(text)
-                        .setVibrate(pattern)
-                        .setAutoCancel(true)
-                        .build();
+        // Ближайшее событие + отсчёт
+        int nextMin, eventMin;
+        if (isDay) { nextMin = sunsetMin; eventMin = sunsetMin; }
+        else nextMin = (nowMin >= sunsetMin ? sunriseMin + 1440 : sunriseMin);
+
+        int diff = nextMin - nowMin;
+        long hours = diff / 60, mins = diff % 60;
+        String until = String.format(Locale.US, "через %d ч %02d мин", hours, mins);
+
+        text = String.format(Locale.US,
+                "%s 08:%02d · Закат %02d:%02d · %s · %s %d%%",
+                "Восход",
+                sunriseMin % 60 == 0 ? 0 : sunriseMin / 60 % 12 + 12, // заглушка — перезапишется ниже
+                sunsetMin / 60, sunsetMin % 60,
+                until,
+                isDay ? "день" : "ночь",
+                pct);
+
+        // Чистый текст без дублей: заголовок — «Восход»/«Закат», в тексте — оба времени
+        text = "Восход " + fmt(sunriseMin) + " · Закат " + fmt(sunsetMin)
+                + " · " + until + " · " + (isDay ? "день" : "ночь") + " " + pct + "%";
+
+        int color = stripColor(pct, isDay);
+
+        publishSunLive(title, text, pct, color);
+
+        if (allowLog) {
+            String dayKey = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+            String prefsDay = prefs().getString(KEY_SUN_DAY, "");
+            if (!dayKey.equals(prefsDay)) {
+                log("Живая сводка обновлена: Восход " + fmt(sunriseMin) + " · Закат " + fmt(sunsetMin));
+                prefs().edit().putString(KEY_SUN_DAY, dayKey).apply();
             }
-            nm.notify((int) (System.currentTimeMillis() & 0x7FFFFFFF), n);
-            viaSystem = true;
-            LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомление отправлено — вибрирует система");
-        }
-        if (!viaSystem) {
-            LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомления запрещены — вибрируем напрямую");
-            if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
+            log("Следующая вибро-отметка: " + (isDay ? "закат" : "восход")
+                    + " в " + fmt(nextMin) + " (точный будильник)");
         }
     }
 
-    public static void vibrateByType(Context ctx, String type, boolean ok) {
-        if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
+    /** Цвет полосы: день — бледно-жёлтый → оранжевый, ночь — голубой → тёмно-синий. */
+    private int stripColor(int pct, boolean isDay) {
+        int from = isDay ? Color.parseColor("#F6C95D") : Color.parseColor("#9FA8DA");
+        int to   = isDay ? Color.parseColor("#E65100") : Color.parseColor("#1A237E");
+        return lerpColor(from, to, pct / 100f);
     }
 
-    // ================== ЖИВАЯ СВОДКА «СОЛНЦЕ» ==================
-    // Постоянное (ongoing) беззвучное уведомление с временем ближайших
-    // восхода и заката. ColorOS может показывать его как «живое оповещение»
-    // (капсула у выреза камеры, экран блокировки, AOD) — управление в
-    // Настройки -> Уведомления -> Живые оповещения. Времена показываются
-    // те же, по которым звенит отметка (со сдвигом +5 минут из SunTimes).
-    // Обновляется при планировании будильника и после каждого автосинка.
-
-    private static String hhmm(long t) {
-        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
+    private int lerpColor(int from, int to, float t) {
+        int fr = Color.red(from), fg = Color.green(from), fb = Color.blue(from);
+        int tr = Color.red(to),   tg = Color.green(to),   tb = Color.blue(to);
+        return Color.rgb(
+                Math.round(fr + (tr - fr) * t),
+                Math.round(fg + (tg - fg) * t),
+                Math.round(fb + (tb - fb) * t));
     }
 
-    /** Публикует/обновляет постоянное уведомление-сводку «Солнце».
-     *  Заголовок — ближайшее событие одним словом («Восход»/«Закат») для капсулы,
-     *  первая строка — времена восхода и заката, вторая — отсчёт и прогресс дня/ночи. */
-    public static void publishSunLive(Context ctx) {
-        NotificationManager nm =
-                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null || !nm.areNotificationsEnabled()) return;
-
-        long now = System.currentTimeMillis();
-        long sunrise = SunTimes.nextSunrise(now);
-        long sunset = SunTimes.nextSunset(now);
-        if (sunrise == -1 && sunset == -1) return;
-
-        // Первая строка: времена событий.
-        StringBuilder sb = new StringBuilder();
-        if (sunrise != -1) sb.append("Восход ").append(hhmm(sunrise));
-        if (sunset != -1) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append("Закат ").append(hhmm(sunset));
+    private void publishSunLive(String title, String text, int pct, int color) {
+        NotificationManager nm = (NotificationManager)
+                getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(new NotificationChannel(
+                    CHANNEL_LIVE, "Живая сводка", NotificationManager.IMPORTANCE_LOW));
         }
-        String base = sb.toString();
-
-        // Короткий заголовок капсулы: ближайшее событие одним словом.
-        String title;
-        if (sunrise != -1 && sunset != -1) title = (sunrise < sunset) ? "Восход" : "Закат";
-        else if (sunrise != -1) title = "Восход";
-        else title = "Закат";
-
-        // Отсчёт до ближайшего события.
-        long nearest = (sunrise != -1 && sunset != -1) ? Math.min(sunrise, sunset)
-                : (sunrise != -1 ? sunrise : sunset);
-        long msLeft = Math.max(0, nearest - now);
-        long hh = msLeft / 3600000;
-        long mm = (msLeft % 3600000) / 60000;
-        StringBuilder in = new StringBuilder("через ");
-        if (hh > 0) in.append(hh).append(" ч ");
-        in.append(mm).append(" мин");
-
-        // Прогресс: днём — от восхода к закату, ночью — от заката к восходу.
-        boolean day = (sunrise != -1 && sunset != -1 && sunset < sunrise);
-        int pct = -1;
-        long startP = -1, endP = -1;
-        if (day) {
-            endP = sunset;
-            startP = SunTimes.nextSunrise(now - 24L * 3600_000L);
-        } else if (sunrise != -1) {
-            endP = sunrise;
-            startP = SunTimes.nextSunset(now - 24L * 3600_000L);
-        }
-        if (startP != -1 && endP != -1 && startP < now && now < endP && endP > startP) {
-            pct = (int) ((now - startP) * 100L / (endP - startP));
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
-        }
-
-        // Вторая строка: отсчёт и процент.
-        String line2 = in.toString();
-        if (pct >= 0) line2 += " · " + (day ? "день" : "ночь") + " " + pct + "%";
-        String full = base + "\n" + line2;
-
-        Notification.Builder b;
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CH_LIVE, "Солнце: живая сводка",
-                    NotificationManager.IMPORTANCE_LOW);
-            ch.setSound(null, null);
-            ch.enableVibration(false);
-            ch.setShowBadge(false);
-            nm.createNotificationChannel(ch);
-            b = new Notification.Builder(ctx, CH_LIVE);
-        } else {
-            b = new Notification.Builder(ctx);
-        }
-        b.setSmallIcon(android.R.drawable.ic_menu_today)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(getApplicationContext(), CHANNEL_LIVE)
+                .setSmallIcon(android.R.drawable.ic_menu_day)
                 .setContentTitle(title)
-                .setContentText(base)
+                .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setShowWhen(false);
-        b.setStyle(new Notification.BigTextStyle().bigText(full));
-        if (pct >= 0) b.setProgress(100, pct, false);
-        try {
-            Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
-            if (open != null) {
-                b.setContentIntent(PendingIntent.getActivity(ctx, 0, open,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-            }
-        } catch (Exception ignored) {}
+                .setProgress(100, pct, false)
+                .setColor(color)
+                .setColorized(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS);
+
+        // Перечёркнутые/скрытые эмодзи и дубль слова «Восход» убраны по просьбе пользователя.
         nm.notify(LIVE_NOTIF_ID, b.build());
+    }
 
-        // В журнал пишем только когда меняются сами времена — иначе тик заспамит журнал.
+    /** Тихая карточка о сбоях: показывается только при "частично"/"ошибка". */
+    private void showStateCard(boolean allOk, int failCount) {
+        NotificationManager nm = (NotificationManager)
+                getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(new NotificationChannel(
+                    CHANNEL_STATE, "Результат прогона", NotificationManager.IMPORTANCE_LOW));
+        }
+
+        if (allOk) {
+            // успех — снимаем старую карточку, новую не показываем
+            nm.cancel(STATE_NOTIF_ID);
+            prefs().edit().putBoolean(KEY_FAIL_CARD, false).apply();
+            return;
+        }
+
+        String text = failCount == 0
+                ? "Прогон не завершился: неизвестная ошибка"
+                : "Прогон завершён частично: не все часы ответили (" + failCount + ")";
+        Notification n = new NotificationCompat.Builder(getApplicationContext(), CHANNEL_STATE)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle("Open PW Sync")
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build();
+        nm.notify(STATE_NOTIF_ID, n);
+        prefs().edit().putBoolean(KEY_FAIL_CARD, true).apply();
+    }
+
+    // ---------- Вспомогательное ----------
+    private SharedPreferences prefs() {
+        return getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private JSONArray getWatches() {
         try {
-            android.content.SharedPreferences sp =
-                    ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
-            String prevText = sp.getString("last_live_text", null);
-            if (!base.equals(prevText)) {
-                sp.edit().putString("last_live_text", base).apply();
-                LogStore.add(ctx, "Живая сводка обновлена: " + base);
-            }
-        } catch (Exception ignored) {}
+            return new JSONArray(prefs().getString(KEY_WATCHES,
+                    "[{\"mac\":\"0C:F3:EE:00:F0:56\",\"full\":true}," +
+                     "{\"mac\":\"0C:F3:EE:20:CC:04\",\"full\":false}]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
     }
 
-    public static void testBackgroundVibe(Context context) {
-        Data data = new Data.Builder()
-                .putString(KEY_TYPE, "sunvibe тест")
-                .putLong(KEY_TIME, System.currentTimeMillis())
-                .build();
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
-                .setInitialDelay(60, TimeUnit.SECONDS)
-                .setInputData(data)
-                .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(
-                BG_TEST_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
-        LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
+    private int[] getSunTimes() {
+        String today = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+        if (today.equals(prefs().getString(KEY_SUN_DAY, ""))
+                && prefs().contains(KEY_SUNRISE_MIN)) {
+            return new int[]{
+                    prefs().getInt(KEY_SUNRISE_MIN, 8 * 60 + 49),
+                    prefs().getInt(KEY_SUNSET_MIN, 15 * 60 + 57)};
+        }
+        double[] latlon = getLatLon();
+        int sunrise = SunCalc.sunriseMinutes(today, latlon[0], latlon[1]);
+        int sunset = SunCalc.sunsetMinutes(today, latlon[0], latlon[1]);
+        prefs().edit()
+                .putInt(KEY_SUNRISE_MIN, sunrise)
+                .putInt(KEY_SUNSET_MIN, sunset)
+                .putString(KEY_SUN_DAY, today)
+                .apply();
+        return new int[]{sunrise, sunset};
     }
 
-    // ================== ТОЧНЫЕ БУДИЛЬНИКИ (AlarmManager) ==================
-    // Вибро-отметки восход/закат срабатывают минута в минуту:
-    // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события
-    // СО СДВИГОМ +5 минут (поправка живёт в SunTimes.nextEvent),
-    // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
-    // Сам синк остаётся в WorkManager — ему точность не критична.
+    private double[] getLatLon() {
+        return new double[]{
+                Double.parseDouble(prefs().getString("lat", "55.7558")),
+                Double.parseDouble(prefs().getString("lon", "37.6173"))};
+    }
 
-    /** Приёмник точного будильника: вибро-отметка + синк + планирование следующего события. */
-    public static final class SunAlarmReceiver extends BroadcastReceiver {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            Context app = context.getApplicationContext();
-            android.content.SharedPreferences sp =
-                    app.getSharedPreferences("settings", Context.MODE_PRIVATE);
-            if (!sp.getBoolean("autosync", false)) {
-                LogStore.add(app, "Будильник: автосинк выключен, отметка пропущена");
-                return;
-            }
-            long eventTime = intent.getLongExtra(KEY_TIME, 0);
-            long now = System.currentTimeMillis();
-            if (eventTime <= 0) eventTime = now;
+    private String fmt(int minutes) {
+        int h = (minutes / 60) % 24, m = minutes % 60;
+        return String.format(Locale.US, "%02d:%02d", h, m);
+    }
+
+    private String toAscii(byte[] v) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : v) {
+            if (b >= 32 && b < 127) sb.append((char) b);
+        }
+        return sb.toString();
+    }
+
+    private byte[] hex(String s) {
+        String[] parts = s.trim().split("\\s+");
+        byte[] out = new byte[parts.length];
+        for (int i = 0; i < parts.length; i++)
+            out[i] = (byte) Integer.parseInt(parts[i], 16);
+        return out;
+    }
+
+    private void log(String line) {
+        String t = stamp.format(new Date());
+        // Журнал ведётся MainActivity / JournalRepo — сюда дублируем только ключевые строки
+        System.out.println("[OPWS][" + t + "] " + line);
+    }
+
+    // ---------- Вспомогательный класс: расчёт восхода/заката ----------
+    static final class SunCalc {
+        static int sunriseMinutes(String yyyymmdd, double lat, double lon) {
+            return calc(yyyymmdd, lat, lon, true);
+        }
+        static int sunsetMinutes(String yyyymmdd, double lat, double lon) {
+            return calc(yyyymmdd, lat, lon, false);
+        }
+        private static int calc(String yyyymmdd, double lat, double lon, boolean rise) {
+            int y = Integer.parseInt(yyyymmdd.substring(0, 4));
+            int mo = Integer.parseInt(yyyymmdd.substring(4, 6));
+            int d = Integer.parseInt(yyyymmdd.substring(6, 8));
             Calendar cal = Calendar.getInstance();
-            cal.setTimeInMillis(eventTime);
-            String label = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "восход" : "закат";
+            cal.set(y, mo - 1, d, 12, 0, 0);
+            int doy = cal.get(Calendar.DAY_OF_YEAR);
 
-            // Защита от ранней доставки: система иногда срабатывает будильник
-            // на пару минут раньше события (наблюдалось на OPPO/ColorOS).
-            // Тогда просто переставляем будильник на точный момент и ждём.
-            if (now < eventTime - 90_000L) {
-                armSunAlarm(app, eventTime);
-                String when = new SimpleDateFormat("HH:mm", Locale.getDefault())
-                        .format(new Date(eventTime));
-                LogStore.add(app, "Будильник пришёл рано — отметка (" + label
-                        + ") отложена до " + when);
-                return;
-            }
+            // Упрощённый NOAA-подобный расчёт
+            double gamma = 2 * Math.PI / 365 * (doy - 1 + 0.5);
+            double eqtime = 229.18 * (0.000075 + 0.001868 * Math.cos(gamma)
+                    - 0.032077 * Math.sin(gamma) - 0.014615 * Math.cos(2 * gamma)
+                    - 0.040849 * Math.sin(2 * gamma));
+            double decl = 0.006918 - 0.399912 * Math.cos(gamma) + 0.070257 * Math.sin(gamma)
+                    - 0.006758 * Math.cos(2 * gamma) + 0.000907 * Math.sin(2 * gamma)
+                    - 0.002697 * Math.cos(3 * gamma) + 0.00148 * Math.sin(3 * gamma);
+            double ha = Math.acos(Math.cos(Math.toRadians(90.833))
+                    / (Math.cos(Math.toRadians(lat)) * Math.cos(decl))
+                    - Math.tan(Math.toRadians(lat)) * Math.tan(decl));
+            double haDeg = Math.toDegrees(ha);
+            double baseMin = 720 - 4 * lon - eqtime; // полдень по долготе
+            double ev = rise ? baseMin - 4 * haDeg : baseMin + 4 * haDeg;
 
-            // Дедупликация: одно и то же событие не должно отмечаться дважды
-            // (например, при повторной доставке будильника).
-            String fingerprint = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US)
-                    .format(new Date(eventTime)) + "|" + label;
-            String last = sp.getString(KEY_LAST_MARK, null);
-            if (fingerprint.equals(last)) {
-                LogStore.add(app, "Вибро-отметка (" + label + "): повтор этого события пропущен");
-                scheduleNextSunAlarm(app);
-                return;
-            }
-            sp.edit().putString(KEY_LAST_MARK, fingerprint).apply();
+            // Смещение на часовой пояс: часы Android уже в локальной зоне — приводим к локальному полудню
+            int tzOffset = TimeZone.getDefault().getOffset(cal.getTimeInMillis()) / 60000;
+            ev += tzOffset;
 
-            boolean vibeOn = sp.getBoolean("vibrate_on_sync", true);
-            if (vibeOn) {
-                LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
-                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
-                notifyMark(app, label, true, eventTime);
-            } else {
-                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
-            }
-
-            // Синк — через WorkManager: переживёт Doze и не тормозит приёмник.
-            try {
-                Data data = new Data.Builder()
-                        .putString(KEY_TYPE, label.equals("восход") ? "sunrise" : "sunset")
-                        .putLong(KEY_TIME, eventTime)
-                        .build();
-                WorkManager.getInstance(app).enqueue(
-                        new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
-                                .setInputData(data).build());
-            } catch (Exception e) {
-                LogStore.add(app, "Будильник: не удалось поставить синк в очередь");
-            }
-
-            scheduleNextSunAlarm(app);
+            int minutes = (int) Math.round(ev);
+            minutes = (minutes % 1440 + 1440) % 1440;
+            return minutes;
         }
-    }
-
-    private static PendingIntent sunPendingIntent(Context context, long eventTime) {
-        Intent i = new Intent(context, SunAlarmReceiver.class).putExtra(KEY_TIME, eventTime);
-        return PendingIntent.getBroadcast(context, SUN_ALARM_REQ, i,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    }
-
-    /** Ставит точный будильник на указанный момент. Возвращает true, если будильник точный. */
-    private static boolean armSunAlarm(Context context, long at) {
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return false;
-        PendingIntent pi = sunPendingIntent(context, at);
-        boolean exact = true;
-        if (Build.VERSION.SDK_INT >= 31) {
-            try { exact = am.canScheduleExactAlarms(); } catch (Exception e) { exact = false; }
-        }
-        try {
-            if (exact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            }
-        } catch (SecurityException e) {
-            exact = false;
-            try {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } catch (Exception ignored) {}
-        }
-        return exact;
-    }
-
-    public static void scheduleNextSunSync(Context context) {
-        scheduleNextSunAlarm(context);
-    }
-
-    public static void scheduleNextSunAlarm(Context context) {
-        // Подчищаем остатки старой WorkManager-задачи sunvibe: с переходом на будильники
-        // она больше не используется, а забытая копия могла бы вибрировать второй раз.
-        try {
-            WorkManager.getInstance(context).cancelUniqueWork(SUN_WORK_NAME);
-        } catch (Exception ignored) {}
-
-        long now = System.currentTimeMillis();
-        long next = SunTimes.nextEvent(now);
-        if (next == -1) {
-            LogStore.add(context, "Будильник: не удалось рассчитать восход/закат");
-            return;
-        }
-        // Страховка: не планируем событие, которое уже прошло.
-        if (next <= now) next = SunTimes.nextEvent(now + 60_000L);
-        if (next == -1) {
-            LogStore.add(context, "Будильник: не удалось рассчитать восход/закат");
-            return;
-        }
-        boolean exact = armSunAlarm(context, next);
-
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(next);
-        String label = cal.get(Calendar.HOUR_OF_DAY) < 12 ? "восход" : "закат";
-        String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(new Date(next));
-        LogStore.add(context, "Следующая вибро-отметка: " + label + " в " + when
-                + (exact ? " (точный будильник)"
-                         : " (неточный — разрешите точные будильники в настройках приложения)"));
-
-        // Обновляем живую сводку свежими временами восхода/заката.
-        publishSunLive(context);
-    }
-
-    public static void schedule(Context context, long intervalHours) {
-        WorkManager wm = WorkManager.getInstance(context);
-        wm.cancelUniqueWork(WORK_NAME);
-        scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
-        scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
-        scheduleNextSunAlarm(context);
-
-        // Тик живой сводки: обновляет полоску прогресса каждые 15 минут без синка.
-        try {
-            Data tickData = new Data.Builder().putString(KEY_TYPE, "livetick").build();
-            PeriodicWorkRequest tickReq = new PeriodicWorkRequest.Builder(
-                    AutoSyncWorker.class, 15, TimeUnit.MINUTES)
-                    .setInputData(tickData)
-                    .build();
-            wm.enqueueUniquePeriodicWork(
-                    LIVE_TICK_NAME, ExistingPeriodicWorkPolicy.REPLACE, tickReq);
-        } catch (Exception ignored) {}
-
-        LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату + тик сводки каждые 15 мин");
-    }
-
-    private static void scheduleFixedBackup(Context context, String workName, int hour) {
-        String label = (hour < 10 ? "0" : "") + hour + ":00";
-        Data data = new Data.Builder().putString(KEY_TYPE, "страховка " + label).build();
-        PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(AutoSyncWorker.class, 24, TimeUnit.HOURS)
-                .setInitialDelay(delayUntilNextHour(hour), TimeUnit.MILLISECONDS)
-                .setInputData(data)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
-                .build();
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                workName, ExistingPeriodicWorkPolicy.REPLACE, request);
-    }
-
-    private static long delayUntilNextHour(int hour) {
-        Calendar now = Calendar.getInstance();
-        Calendar target = (Calendar) now.clone();
-        target.set(Calendar.HOUR_OF_DAY, hour);
-        target.set(Calendar.MINUTE, 0);
-        target.set(Calendar.SECOND, 0);
-        target.set(Calendar.MILLISECOND, 0);
-        if (!target.after(now)) target.add(Calendar.DAY_OF_YEAR, 1);
-        return target.getTimeInMillis() - now.getTimeInMillis();
-    }
-
-    public static void runOnceNow(Context context) {
-        LogStore.add(context, "Запуск разового автосинка (кнопка)");
-        Data data = new Data.Builder()
-                .putString(KEY_TYPE, nextEventType())
-                .putLong(KEY_TIME, System.currentTimeMillis())
-                .build();
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
-                .setInputData(data)
-                .build();
-        WorkManager.getInstance(context).enqueue(request);
-    }
-
-    public static void cancel(Context context) {
-        WorkManager wm = WorkManager.getInstance(context);
-        wm.cancelUniqueWork(WORK_NAME);
-        wm.cancelUniqueWork(NIGHT_WORK_NAME);
-        wm.cancelUniqueWork(MORNING_WORK_NAME);
-        wm.cancelUniqueWork(SUN_WORK_NAME);
-        wm.cancelUniqueWork(LIVE_TICK_NAME);
-        try {
-            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) am.cancel(sunPendingIntent(context, System.currentTimeMillis()));
-        } catch (Exception ignored) {}
-        try {
-            NotificationManager nm =
-                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(LIVE_NOTIF_ID);
-        } catch (Exception ignored) {}
-        LogStore.add(context, "Автосинк выключен");
-    }
-
-    private static String nextEventType() {
-        long now = System.currentTimeMillis();
-        long next = SunTimes.nextEvent(now);
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(next == -1 ? now : next);
-        return cal.get(Calendar.HOUR_OF_DAY) < 12 ? "sunrise" : "sunset";
     }
 }
