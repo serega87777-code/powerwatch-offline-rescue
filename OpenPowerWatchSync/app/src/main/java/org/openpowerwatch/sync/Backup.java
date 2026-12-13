@@ -3,6 +3,8 @@ package org.openpowerwatch.sync;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,8 +25,9 @@ import java.util.Locale;
  * Автобэкап раз в сутки: настройки, режимы часов, координаты, логи — в один JSON.
  * Рядом с бэкапом сохраняется снимок журнала за последние 24 часа (txt).
  * Пишет в выбранную пользователем папку (SAF: телефон или флешка OTG).
- * Если папка недоступна — молча пишет на телефон и помечает «не слилось»;
- * досылает накопленное при следующей удачной записи в папку.
+ * Если папка недоступна — пишет на телефон И дублирует в общую папку Download
+ * (копия переживает удаление приложения). При восстановлении папки накопленное
+ * досылается, дубли из Download подчищаются.
  */
 public final class Backup {
 
@@ -128,7 +131,7 @@ public final class Backup {
                 logReport = "логи: не удалось сохранить";
             }
 
-            // 3. Запись: сначала в выбранную папку, при неудаче — на телефон
+            // 3. Запись: сначала в выбранную папку, при неудаче — на телефон + Download
             boolean toSaf = false;
             String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .getString(KEY_FOLDER, null);
@@ -165,10 +168,12 @@ public final class Backup {
                 FileOutputStream fos = new FileOutputStream(local);
                 fos.write(data);
                 fos.close();
+                boolean pub = savePublicCopy(ctx, fileName, data, "application/json");
                 long missed = missedCount(ctx) + 1;
                 markDone(ctx, missed);
                 return "Бэкап: " + fileName + " (" + kb + ") — не слилось ("
                         + missed + " подряд), сохранено на телефоне"
+                        + (pub ? ", копия в Download" : "")
                         + " | " + logReport;
             }
         } catch (Exception e) {
@@ -176,7 +181,7 @@ public final class Backup {
         }
     }
 
-    /** Пишет файл-снимок: сначала в SAF-папку, при неудаче — на телефон. */
+    /** Пишет файл-снимок: сначала в SAF-папку, при неудаче — на телефон + Download. */
     private static String saveSnapshot(Context ctx, String fileName, byte[] data, String kb) {
         if (data.length <= 1) return "логи пусты — снимок не нужен";
         String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -204,9 +209,68 @@ public final class Backup {
             FileOutputStream fos = new FileOutputStream(local);
             fos.write(data);
             fos.close();
-            return "логи: " + fileName + " (" + kb + ") — не слились, сохранены на телефон";
+            boolean pub = savePublicCopy(ctx, fileName, data, "text/plain");
+            return "логи: " + fileName + " (" + kb + ") — не слились, сохранены на телефон"
+                    + (pub ? ", копия в Download" : "");
         } catch (Exception e) {
             return "логи: не удалось сохранить";
+        }
+    }
+
+    /** Копия файла в общую папку Download — переживает удаление приложения. */
+    private static boolean savePublicCopy(Context ctx, String fileName, byte[] data, String mime) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                Uri uri = ctx.getContentResolver().insert(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) return false;
+                OutputStream os = ctx.getContentResolver().openOutputStream(uri);
+                if (os == null) return false;
+                os.write(data);
+                os.close();
+                return true;
+            } else {
+                // Старый Android: пишем в публичный Download напрямую.
+                // Нужно разрешение WRITE_EXTERNAL_STORAGE — если его нет, тихо пропускаем.
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) dir.mkdirs();
+                File f = new File(dir, fileName);
+                FileOutputStream fos = new FileOutputStream(f);
+                fos.write(data);
+                fos.close();
+                return true;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Удаляет дубликат из Download (созданный этим же приложением). */
+    private static void deletePublicCopy(Context ctx, String fileName) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.database.Cursor c = ctx.getContentResolver().query(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        new String[]{ android.provider.MediaStore.MediaColumns._ID },
+                        android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                        new String[]{ fileName }, null);
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        Uri u = android.content.ContentUris.withAppendedId(
+                                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
+                        ctx.getContentResolver().delete(u, null, null);
+                    }
+                    c.close();
+                }
+            } else {
+                File f = new File(Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS), fileName);
+                f.delete();
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -234,6 +298,8 @@ public final class Backup {
                     in.close();
                     os.close();
                     f.delete();
+                    // Дослали — дубликат из Download больше не нужен
+                    deletePublicCopy(ctx, f.getName());
                 } catch (Exception ignored) {
                 }
             }
@@ -267,5 +333,5 @@ public final class Backup {
             return "";
         }
     }
-                                                 }
-                        
+            }
+                                  
