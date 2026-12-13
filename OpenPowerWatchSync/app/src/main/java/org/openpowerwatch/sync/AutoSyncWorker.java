@@ -42,18 +42,18 @@ public class AutoSyncWorker extends Worker {
     private static final String NIGHT_WORK_NAME = "powerwatch-backup-0100";
     private static final String MORNING_WORK_NAME = "powerwatch-backup-0600";
     private static final String BG_TEST_WORK_NAME = "powerwatch-bg-vibe-test";
+    private static final String LIVE_TICK_NAME = "powerwatch-live-tick";
     private static final String KEY_TYPE = "type";
     private static final String KEY_TIME = "scheduled_time";
     private static final String KEY_LAST_MARK = "last_sun_mark";
     private static final int SUN_ALARM_REQ = 1001;
-    private static final String LIVE_TICK_NAME = "powerwatch-live-tick";
-    private static final String CH_STATE = "sync_state_card";
-    private static final int STATE_NOTIF_ID = 4243;
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
+    private static final String CH_STATE = "sync_state";
     private static final int LIVE_NOTIF_ID = 4242;
+    private static final int STATE_NOTIF_ID = 4243;
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
@@ -70,7 +70,7 @@ public class AutoSyncWorker extends Worker {
         Context app = getApplicationContext();
         String kind = eventKind();
 
-        // Тик живой сводки: только двигает полоску, к часам не подключается.
+        // Тик живой сводки: только двигает полоску и процент, к часам не подключается.
         if (kind.equals("livetick")) {
             publishSunLive(app);
             return Result.success();
@@ -121,10 +121,9 @@ public class AutoSyncWorker extends Worker {
         // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
         publishSunLive(app);
 
-        // Карточка о проблеме — только когда прогон не удался полностью;
-        // при успехе молчим и снимаем прежнюю карточку, если была.
-        if (!"ok".equals(state)) notifyState(app, state);
-        else clearStateCard(app);
+        // Тихая карточка о результате: только при проблемах.
+        // При успехе — молчим и снимаем старую карточку о сбое, если была.
+        publishSyncState(app, state);
 
         // Автобэкап: не чаще раза в сутки, после завершения прогона.
         // Если папка бэкапа недоступна — Backup сам молча сохранит на телефон
@@ -280,6 +279,37 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
+    /** Тихая карточка о результате прогона: только при проблемах. */
+    private static void publishSyncState(Context ctx, String state) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !nm.areNotificationsEnabled()) return;
+
+        if ("ok".equals(state)) {
+            nm.cancel(STATE_NOTIF_ID);
+            return;
+        }
+
+        NotificationChannel ch = new NotificationChannel(CH_STATE, "Состояние синка",
+                NotificationManager.IMPORTANCE_LOW);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+
+        String msg = "partial".equals(state)
+                ? "Прогон завершён частично: не все часы ответили"
+                : "Прогон завершился с ошибкой";
+        Notification n = new Notification.Builder(ctx, CH_STATE)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Open PW Sync")
+                .setContentText(msg)
+                .setAutoCancel(true)
+                .setTimeoutAfter(30 * 60_000L)
+                .build();
+        nm.notify(STATE_NOTIF_ID, n);
+    }
+
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -348,16 +378,36 @@ public class AutoSyncWorker extends Worker {
     }
 
     // ================== ЖИВАЯ СВОДКА «СОЛНЦЕ» ==================
-    // Постоянное (ongoing) беззвучное уведомление с временем ближайших
-    // восхода и заката. ColorOS может показывать его как «живое оповещение»
-    // (капсула у выреза камеры, экран блокировки, AOD) — управление в
-    // Настройки -> Уведомления -> Живые оповещения. Времена показываются
-    // те же, по которым звенит отметка (со сдвигом +5 минут из SunTimes).
-    // Обновляется при планировании будильника, после каждого автосинка
-    // и тиком каждые 15 минут; полоска переливается из светлого в тёмный.
+    // Постоянное (ongoing) беззвучное уведомление: заголовок — ближайшее
+    // событие («Восход»/«Закат»), в тексте — оба времени, обратный отсчёт
+    // до ближайшего события и процент пройденного дня/ночи с полоской.
+    // Полоска перекрашивается каждый тик: днём — от бледно-жёлтой к
+    // глубокому оранжевому, ночью — от голубой к тёмно-синей.
+    // Обновляется тиком каждые 15 минут, при планировании будильника
+    // и после каждого автосинка. К часам не подключается.
 
     private static String hhmm(long t) {
         return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
+    }
+
+    /** «через 11 ч 28 мин» / «через 5 мин» до события. */
+    private static String countdown(long eventTime, long now) {
+        long d = eventTime - now;
+        if (d < 0) d = 0;
+        long min = (d + 59_999L) / 60_000L;
+        if (min < 1) return "уже сейчас";
+        long h = min / 60L;
+        min = min % 60L;
+        if (h > 0) return "через " + h + " ч " + min + " мин";
+        return "через " + min + " мин";
+    }
+
+    /** Плавное смешение двух цветов по доле f (0..1). */
+    private static int lerpColor(int from, int to, float f) {
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * f);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * f);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f);
+        return Color.argb(255, r, g, b);
     }
 
     /** Публикует/обновляет постоянное уведомление-сводку «Солнце». */
@@ -371,19 +421,24 @@ public class AutoSyncWorker extends Worker {
         long sunset = SunTimes.nextSunset(now);
         if (sunrise == -1 && sunset == -1) return;
 
-        // Короткий заголовок капсулы: ближайшее событие одним словом.
+        // Заголовок капсулы: ближайшее событие одним словом.
         String title;
         if (sunrise != -1 && sunset != -1) title = (sunrise < sunset) ? "Восход" : "Закат";
         else if (sunrise != -1) title = "Восход";
         else title = "Закат";
 
         StringBuilder sb = new StringBuilder();
-        if (sunrise != -1) sb.append("Восход ").append(hhmm(sunrise));
+        if (sunrise != -1) sb.append(hhmm(sunrise));
         if (sunset != -1) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append("Закат ").append(hhmm(sunset));
         }
         String base = sb.toString();
+
+        long nearest;
+        if (sunrise != -1 && sunset != -1) nearest = Math.min(sunrise, sunset);
+        else if (sunrise != -1) nearest = sunrise;
+        else nearest = sunset;
 
         // Прогресс: днём — от восхода к закату, ночью — от заката к восходу.
         int pct = -1;
@@ -402,22 +457,8 @@ public class AutoSyncWorker extends Worker {
             if (pct > 100) pct = 100;
         }
 
-        String text = (pct >= 0)
-                ? base + " · " + (isDay ? "день" : "ночь") + " " + pct + "%"
-                : base;
-
-        // Цвет капсулы: перетекает из светлого в тёмный по ходу суток.
-        // Днём — от бледно-жёлтого к глубокому оранжевому (рассвет к закату),
-        // ночью — от сумеречного к тёмно-синему (закат к рассвету).
-        // Обновляется на каждом тике, то есть ступенями раз в 15 минут.
-        int color;
-        if (pct >= 0) {
-            float f = pct / 100f;
-            color = lerpColor(isDay ? 0xFFF6C95D : 0xFF9FA8DA,
-                              isDay ? 0xFFE65100 : 0xFF1A237E, f);
-        } else {
-            color = isDay ? 0xFFF59A3C : 0xFF5C6BC0;
-        }
+        String text = base + " · " + countdown(nearest, now)
+                + (pct >= 0 ? " · " + (isDay ? "день" : "ночь") + " " + pct + "%" : "");
 
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -436,9 +477,15 @@ public class AutoSyncWorker extends Worker {
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setShowWhen(false)
-                .setColor(color);
-        if (pct >= 0) b.setProgress(100, pct, false);
+                .setShowWhen(false);
+        if (pct >= 0) {
+            b.setProgress(100, pct, false);
+            // Полоска дышит временем суток: день светлеет к рассвету и темнеет
+            // к закату, ночь — от сумерек к глубокой темноте перед рассветом.
+            int from = isDay ? 0xFFF6C95D : 0xFF9FA8DA;
+            int to = isDay ? 0xFFE65100 : 0xFF1A237E;
+            b.setColor(lerpColor(from, to, pct / 100f));
+        }
         try {
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -456,59 +503,6 @@ public class AutoSyncWorker extends Worker {
             sp.edit().putString("last_live_text", base).apply();
             LogStore.add(ctx, "Живая сводка обновлена: " + base);
         }
-    }
-
-    /** Плавный переход между двумя цветами: f от 0 (c1) до 1 (c2). */
-    private static int lerpColor(int c1, int c2, float f) {
-        int r = Math.round(Color.red(c1) + (Color.red(c2) - Color.red(c1)) * f);
-        int g = Math.round(Color.green(c1) + (Color.green(c2) - Color.green(c1)) * f);
-        int bl = Math.round(Color.blue(c1) + (Color.blue(c2) - Color.blue(c1)) * f);
-        return Color.rgb(r, g, bl);
-    }
-
-    /** Тихая карточка о неполадке прогона: без звука и вибрации. */
-    public static void notifyState(Context ctx, String state) {
-        NotificationManager nm =
-                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null || !nm.areNotificationsEnabled()) return;
-        String text = "partial".equals(state)
-                ? "Прогон завершён частично: не все часы ответили"
-                : "Прогон завершился ошибкой";
-        Notification.Builder b;
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CH_STATE, "Состояние синка",
-                    NotificationManager.IMPORTANCE_LOW);
-            ch.setSound(null, null);
-            ch.enableVibration(false);
-            ch.setShowBadge(false);
-            nm.createNotificationChannel(ch);
-            b = new Notification.Builder(ctx, CH_STATE);
-        } else {
-            b = new Notification.Builder(ctx);
-        }
-        b.setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("Open PW Sync")
-                .setContentText(text)
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(true);
-        try {
-            Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
-            if (open != null) {
-                b.setContentIntent(PendingIntent.getActivity(ctx, 0, open,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-            }
-        } catch (Exception ignored) {}
-        nm.notify(STATE_NOTIF_ID, b.build());
-        LogStore.add(ctx, "Карточка состояния: " + text);
-    }
-
-    /** Убирает карточку о неполадке, когда всё снова хорошо. */
-    public static void clearStateCard(Context ctx) {
-        try {
-            NotificationManager nm =
-                    (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(STATE_NOTIF_ID);
-        } catch (Exception ignored) {}
     }
 
     public static void testBackgroundVibe(Context context) {
@@ -673,7 +667,18 @@ public class AutoSyncWorker extends Worker {
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
         scheduleNextSunAlarm(context);
-        scheduleLiveTick(context);
+
+        // Тик живой сводки: только двигает полоску и процент, к часам не подключается.
+        try {
+            Data data = new Data.Builder().putString(KEY_TYPE, "livetick").build();
+            PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(
+                    AutoSyncWorker.class, 15, TimeUnit.MINUTES)
+                    .setInputData(data)
+                    .build();
+            wm.enqueueUniquePeriodicWork(LIVE_TICK_NAME,
+                    ExistingPeriodicWorkPolicy.REPLACE, request);
+        } catch (Exception ignored) {}
+
         LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату + тик сводки каждые 15 мин");
     }
 
@@ -687,19 +692,6 @@ public class AutoSyncWorker extends Worker {
                 .build();
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 workName, ExistingPeriodicWorkPolicy.REPLACE, request);
-    }
-
-    /** Периодический тик живой сводки: обновляет полоску и цвет капсулы каждые 15 минут. */
-    private static void scheduleLiveTick(Context context) {
-        try {
-            Data data = new Data.Builder().putString(KEY_TYPE, "livetick").build();
-            PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(
-                    AutoSyncWorker.class, 15, TimeUnit.MINUTES)
-                    .setInputData(data)
-                    .build();
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                    LIVE_TICK_NAME, ExistingPeriodicWorkPolicy.REPLACE, request);
-        } catch (Exception ignored) {}
     }
 
     private static long delayUntilNextHour(int hour) {
