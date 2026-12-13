@@ -12,13 +12,12 @@ import android.os.Looper;
 
 import androidx.annotation.Nullable;
 
-import java.util.Calendar;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
-
 public class ForegroundService extends Service {
+    // Склейка карточек: сервис и живая сводка — теперь одно уведомление (общий id).
+    public static final int NOTIF_ID = AutoSyncWorker.LIVE_NOTIF_ID;
+    // Старый id карточки сервиса: убираем «замороженный» кадр прошлой версии.
+    private static final int OLD_NOTIF_ID = 991;
     private static final String CHANNEL_ID = "fg_sync_channel";
-    private static final int NOTIF_ID = 991;
     private Handler handler;
     private Runnable updater;
 
@@ -39,6 +38,8 @@ public class ForegroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         startForeground(NOTIF_ID, buildNotif());
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(OLD_NOTIF_ID);
         handler.post(updater);
         return START_STICKY;
     }
@@ -63,51 +64,22 @@ public class ForegroundService extends Service {
         }
     }
 
+    /** Карточка сервиса — сама живая сводка «Солнце»: времена, отсчёт, цветная полоска.
+     *  Если сводку собрать не удалось (нет времён) — простой запасной вариант. */
     private Notification buildNotif() {
-        long next = SunTimes.nextEvent(System.currentTimeMillis());
-        String title = "Слежение за солнцем";
-        String text = "Считаем время...";
-
-        if (next != -1) {
-            Calendar cal = Calendar.getInstance();
-            cal.setTimeInMillis(next);
-            boolean isRise = cal.get(Calendar.HOUR_OF_DAY) < 12;
-            long diff = next - System.currentTimeMillis();
-            long h = TimeUnit.MILLISECONDS.toHours(diff);
-            long m = TimeUnit.MILLISECONDS.toMinutes(diff) % 60;
-            
-            String timeStr = String.format(Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
-            
-            if (isRise) {
-                title = "Восход через " + (h > 0 ? h + " ч " : "") + m + " мин";
-                text = "🌅 Точное время: " + timeStr;
-            } else {
-                title = "Закат через " + (h > 0 ? h + " ч " : "") + m + " мин";
-                text = "🌇 Точное время: " + timeStr;
-            }
-        }
-
-        Notification n;
-        if (Build.VERSION.SDK_INT >= 26) {
-            n = new Notification.Builder(this, CHANNEL_ID)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setSmallIcon(android.R.drawable.ic_menu_compass)
-                    .setOngoing(true)
-                    .build();
-        } else {
-            n = new Notification.Builder(this)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setSmallIcon(android.R.drawable.ic_menu_compass)
-                    .setOngoing(true)
-                    .build();
-        }
-        return n;
+        Notification n = AutoSyncWorker.buildSunLiveNotification(this);
+        if (n != null) return n;
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CHANNEL_ID);
+        else b = new Notification.Builder(this);
+        return b.setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentTitle("Слежение за солнцем")
+                .setContentText("Считаем время...")
+                .setOngoing(true)
+                .build();
     }
 
     private void updateNotif() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(NOTIF_ID, buildNotif());
+        AutoSyncWorker.publishSunLive(this);
     }
-        }
+}
