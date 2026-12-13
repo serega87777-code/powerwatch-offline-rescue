@@ -48,6 +48,8 @@ public class AutoSyncWorker extends Worker {
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
+    private static final String CH_LIVE = "sun_live_update";
+    private static final int LIVE_NOTIF_ID = 4242;
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
@@ -105,6 +107,9 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(app, "Автосинк (" + kind + "): результат — "
                 + ("ok".equals(state) ? "успех"
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
+
+        // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
+        publishSunLive(app);
 
         // Автобэкап: не чаще раза в сутки, после завершения прогона.
         // Если папка бэкапа недоступна — Backup сам молча сохранит на телефон
@@ -327,6 +332,66 @@ public class AutoSyncWorker extends Worker {
         if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
     }
 
+    // ================== ЖИВАЯ СВОДКА «СОЛНЦЕ» ==================
+    // Постоянное (ongoing) беззвучное уведомление с временем ближайших
+    // восхода и заката. ColorOS может показывать его как «живое оповещение»
+    // (капсула у выреза камеры, экран блокировки, AOD) — управление в
+    // Настройки -> Уведомления -> Живые оповещения. Времена показываются
+    // те же, по которым звенит отметка (со сдвигом +5 минут из SunTimes).
+    // Обновляется при планировании будильника и после каждого автосинка.
+
+    private static String hhmm(long t) {
+        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
+    }
+
+    /** Публикует/обновляет постоянное уведомление-сводку «Солнце». */
+    public static void publishSunLive(Context ctx) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !nm.areNotificationsEnabled()) return;
+
+        long now = System.currentTimeMillis();
+        long sunrise = SunTimes.nextSunrise(now);
+        long sunset = SunTimes.nextSunset(now);
+        if (sunrise == -1 && sunset == -1) return;
+
+        StringBuilder sb = new StringBuilder();
+        if (sunrise != -1) sb.append("Восход ").append(hhmm(sunrise));
+        if (sunset != -1) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("Закат ").append(hhmm(sunset));
+        }
+        String text = sb.toString();
+
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CH_LIVE, "Солнце: живая сводка",
+                    NotificationManager.IMPORTANCE_LOW);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+            b = new Notification.Builder(ctx, CH_LIVE);
+        } else {
+            b = new Notification.Builder(ctx);
+        }
+        b.setSmallIcon(android.R.drawable.ic_menu_today)
+                .setContentTitle("Солнце")
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false);
+        try {
+            Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+            if (open != null) {
+                b.setContentIntent(PendingIntent.getActivity(ctx, 0, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            }
+        } catch (Exception ignored) {}
+        nm.notify(LIVE_NOTIF_ID, b.build());
+        LogStore.add(ctx, "Живая сводка обновлена: " + text);
+    }
+
     public static void testBackgroundVibe(Context context) {
         Data data = new Data.Builder()
                 .putString(KEY_TYPE, "sunvibe тест")
@@ -343,7 +408,8 @@ public class AutoSyncWorker extends Worker {
 
     // ================== ТОЧНЫЕ БУДИЛЬНИКИ (AlarmManager) ==================
     // Вибро-отметки восход/закат срабатывают минута в минуту:
-    // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события,
+    // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события
+    // СО СДВИГОМ +5 минут (поправка живёт в SunTimes.nextEvent),
     // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
     // Сам синк остаётся в WorkManager — ему точность не критична.
 
@@ -477,6 +543,9 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(context, "Следующая вибро-отметка: " + label + " в " + when
                 + (exact ? " (точный будильник)"
                          : " (неточный — разрешите точные будильники в настройках приложения)"));
+
+        // Обновляем живую сводку свежими временами восхода/заката.
+        publishSunLive(context);
     }
 
     public static void schedule(Context context, long intervalHours) {
@@ -532,6 +601,11 @@ public class AutoSyncWorker extends Worker {
         try {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am != null) am.cancel(sunPendingIntent(context, System.currentTimeMillis()));
+        } catch (Exception ignored) {}
+        try {
+            NotificationManager nm =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(LIVE_NOTIF_ID);
         } catch (Exception ignored) {}
         LogStore.add(context, "Автосинк выключен");
     }

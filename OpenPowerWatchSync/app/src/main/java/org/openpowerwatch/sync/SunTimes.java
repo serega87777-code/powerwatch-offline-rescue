@@ -2,20 +2,28 @@ package org.openpowerwatch.sync;
 
 /**
  * Расчёт восхода и заката по полному алгоритму NOAA.
- * Координаты Егорьевска. Версия 2 (полная).
+ * Координаты Егорьевска. Версия 3.
  *
- * Отличие от версии 1: учтены уравнение времени, эксцентриситет орбиты,
+ * Версия 2: учтены уравнение времени, эксцентриситет орбиты,
  * уравнение центра и нутация наклона оси. Ошибка вместо ±9...+11 минут
  * (декабрь) стала ±1-2 минуты круглый год.
+ *
+ * Версия 3: единая поправка отметки MARK_OFFSET_MS (+5 минут) для восхода
+ * и заката — вместо прежней закатной компенсации +3 минуты. Будильник
+ * срабатывает ПОСЛЕ реального события, чтобы вибрация не обгоняла солнце,
+ * и оба события ведут себя одинаково. "Чистый" расчёт forDay() не тронут.
  */
 public final class SunTimes {
 
     private static final double RAD = Math.PI / 180.0;
-        private static double LAT = 55.38;
+    private static double LAT = 55.38;
     private static double LON = 39.03;
-    /** Закат систематически приходит на ~минуту раньше расчётного
-     *  (идеальный горизонт, уровень моря). Компенсация: +3 минуты. */
-    private static final long SUNSET_OFFSET_MS = 3 * 60 * 1000L;
+    /** Поправка вибро-отметки: будильник ставится на 5 минут позже расчётного
+     *  момента события. Реальный закат приходит на ~1-2 минуты позже расчёта
+     *  (идеальный горизонт, уровень моря), плюс ColorOS иногда доставляет
+     *  будильник на пару минут раньше — с поправкой +5 отметка в обоих случаях
+     *  не обгоняет солнце. Заменяет прежнюю закатную компенсацию +3 минуты. */
+    private static final long MARK_OFFSET_MS = 5 * 60 * 1000L;
 
     private static void refreshCoords() {
         LAT = AppLocation.getLatitude();
@@ -25,7 +33,8 @@ public final class SunTimes {
     private static final double ZENITH = 90.833;
 
     /** Возвращает пару [восход, закат] в миллисекундах для суток,
-        содержащих момент nowMs, либо null (не бывает для наших широт). */
+        содержащих момент nowMs, либо null (не бывает для наших широт).
+        Возвращает ЧИСТЫЕ расчётные моменты, без поправки отметки. */
     public static long[] forDay(long nowMs) {
         refreshCoords();
         int tz = java.util.TimeZone.getDefault().getOffset(nowMs);
@@ -80,14 +89,38 @@ public final class SunTimes {
                            solarNoon + (long) (H * 4 * 60000) };
     }
 
-        /** Ближайший будущий восход или закат после момента nowMs (закат — со смещением). */
+    /** Ближайший будущий восход после nowMs — со сдвигом отметки (+5 минут). */
+    public static long nextSunrise(long nowMs) {
+        for (int d = 0; d <= 1; d++) {
+            long[] t2 = forDay(nowMs + d * 86400000L);
+            if (t2 == null) continue;
+            long s = t2[0] + MARK_OFFSET_MS;
+            if (s > nowMs) return s;
+        }
+        return -1;
+    }
+
+    /** Ближайший будущий закат после nowMs — со сдвигом отметки (+5 минут). */
+    public static long nextSunset(long nowMs) {
+        for (int d = 0; d <= 1; d++) {
+            long[] t2 = forDay(nowMs + d * 86400000L);
+            if (t2 == null) continue;
+            long s = t2[1] + MARK_OFFSET_MS;
+            if (s > nowMs) return s;
+        }
+        return -1;
+    }
+
+    /** Ближайший будущий восход или закат после момента nowMs —
+        со сдвигом отметки (+5 минут). */
     public static long nextEvent(long nowMs) {
         long best = -1;
         for (int d = 0; d <= 1; d++) {
             long[] t2 = forDay(nowMs + d * 86400000L);
             if (t2 == null) continue;
-            if (t2[0] > nowMs && (best == -1 || t2[0] < best)) best = t2[0];
-            long sunset = t2[1] + SUNSET_OFFSET_MS;
+            long sunrise = t2[0] + MARK_OFFSET_MS;
+            if (sunrise > nowMs && (best == -1 || sunrise < best)) best = sunrise;
+            long sunset = t2[1] + MARK_OFFSET_MS;
             if (sunset > nowMs && (best == -1 || sunset < best)) best = sunset;
         }
         return best;
