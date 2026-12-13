@@ -178,6 +178,7 @@ public class MainActivity extends Activity {
     private Button importButton;
     private Button copyLogButton;
     private Button testBgVibe;
+    private Button testColor;
     private Button backupFolderButton;
     private Button backupNowButton;
     private Button[] faceButtons;
