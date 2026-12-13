@@ -32,8 +32,13 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -72,6 +77,78 @@ public class MainActivity extends Activity {
     /** Постоянный мост: воркер пробрасывает статусы в UI, даже когда
      *  официальный слушатель движка подменён AutoListener'ом. */
     public static volatile SyncEngine.Listener uiHook;
+
+    // ================== КРАШ-ОТЧЁТ ==================
+    // Любое падение (в том числе до отрисовки экрана) сохраняется в файл
+    // last_crash.txt и показывается при следующем запуске.
+
+    private static File crashFile(Context ctx) {
+        return new File(ctx.getFilesDir(), "last_crash.txt");
+    }
+
+    private static void saveCrash(Context ctx, String what) {
+        try {
+            PrintWriter pw = new PrintWriter(new FileWriter(crashFile(ctx), false));
+            pw.println("Падение: " + new SimpleDateFormat("dd.MM HH:mm:ss", Locale.US).format(new Date()));
+            pw.println(what);
+            pw.close();
+        } catch (Throwable ignored) {}
+    }
+
+    private static String readCrash(Context ctx) {
+        try {
+            File f = crashFile(ctx);
+            if (!f.exists()) return null;
+            StringBuilder sb = new StringBuilder();
+            BufferedReader br = new BufferedReader(new FileReader(f));
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line).append("\n");
+            br.close();
+            return sb.toString();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private void installCrashCatcher() {
+        final Context ctx = this;
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+            saveCrash(ctx, android.util.Log.getStackTraceString(e));
+            android.os.Process.killProcess(android.os.Process.myPid());
+            System.exit(10);
+        });
+    }
+
+    private void showFatalError(Throwable t) {
+        try {
+            String trace = android.util.Log.getStackTraceString(t);
+            saveCrash(this, "Ошибка при построении экрана:\n" + trace);
+            StringBuilder sb = new StringBuilder();
+            sb.append("ПРИЛОЖЕНИЕ УПАЛО ПРИ ЗАПУСКЕ\n\n");
+            sb.append(trace);
+            String prev = readCrash(this);
+            if (prev != null) sb.append("\n\n— Запись из last_crash.txt —\n").append(prev);
+            TextView tv = new TextView(this);
+            tv.setText(sb.toString());
+            tv.setTextSize(12);
+            tv.setTextColor(0xFFFF6B64);
+            tv.setTextIsSelectable(true);
+            tv.setPadding(dp(12), dp(12), dp(12), dp(12));
+            TextView hint = new TextView(this);
+            hint.setText("\n\nСфотографируйте этот экран и отправьте ассистенту.");
+            hint.setTextSize(14);
+            hint.setTextColor(0xFFE6EDF3);
+            hint.setPadding(dp(12), 0, dp(12), dp(12));
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setBackgroundColor(0xFF0F1115);
+            box.addView(tv);
+            box.addView(hint);
+            ScrollView sc = new ScrollView(this);
+            sc.addView(box);
+            setContentView(sc);
+        } catch (Throwable ignored) {}
+    }
 
     private void requestNeededPermissions() {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -133,6 +210,16 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashCatcher();
+        try {
+            initApp();
+        } catch (Throwable t) {
+            showFatalError(t);
+        }
+    }
+
+    /** Всё, что раньше было в onCreate, теперь под защитой try/catch. */
+    private void initApp() {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
         AppLocation.init(this);
@@ -142,6 +229,13 @@ public class MainActivity extends Activity {
         uiHook = engineListener;
         buildUi();
         loadLogHistory();
+
+        // Если приложение падало в прошлый раз — показываем причину в журнале.
+        String prev = readCrash(this);
+        if (prev != null) {
+            log("ПРЕДЫДУЩЕЕ ПАДЕНИЕ:\n" + prev);
+        }
+
         requestNeededPermissions();
         setStatus("Готово");
         if (getPrefs().getBoolean("autosync", false)) {
