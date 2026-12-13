@@ -81,8 +81,6 @@ public class MainActivity extends Activity {
     public static volatile SyncEngine.Listener uiHook;
 
     // ================== КРАШ-ОТЧЁТ ==================
-    // Любое падение (в том числе до отрисовки экрана) сохраняется в файл
-    // last_crash.txt и показывается при следующем запуске.
 
     private static File crashFile(Context ctx) {
         return new File(ctx.getFilesDir(), "last_crash.txt");
@@ -158,11 +156,13 @@ public class MainActivity extends Activity {
                     Manifest.permission.POST_NOTIFICATIONS,
                     Manifest.permission.BLUETOOTH_SCAN,
                     Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
         } else if (Build.VERSION.SDK_INT >= 31) {
             requestPermissions(new String[] {
                     Manifest.permission.BLUETOOTH_SCAN,
                     Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION }, 42);
         } else if (Build.VERSION.SDK_INT >= 23) {
             requestPermissions(new String[] {
@@ -221,7 +221,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Всё, что раньше было в onCreate, теперь под защитой try/catch. */
     private void initApp() {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
@@ -237,7 +236,6 @@ public class MainActivity extends Activity {
         buildUi();
         loadLogHistory();
 
-        // Если приложение падало в прошлый раз — показываем причину в журнале.
         String prev = readCrash(this);
         if (prev != null) {
             log("ПРЕДЫДУЩЕЕ ПАДЕНИЕ:\n" + prev);
@@ -485,6 +483,24 @@ public class MainActivity extends Activity {
         Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
         syncAllButton.setOnClickListener(v -> syncAll());
         root.addView(syncAllButton);
+
+        Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
+        gpsButton.setOnClickListener(v -> {
+            setStatus("Запрашиваю координаты…");
+            log("GPS: запрос текущих координат...");
+            AppLocation.requestCurrent(this, (lat, lon, acc, err) -> runOnUiThread(() -> {
+                if (err != null && lat == 0 && lon == 0) {
+                    fail(err);
+                } else {
+                    refreshSun();
+                    log(String.format(Locale.US, "GPS: %.5f, %.5f (точность %.0f м)%s",
+                            lat, lon, acc, err != null ? " — " + err : ""));
+                    setStatus(acc > 200 ? "Координаты получены (низкая точность)"
+                            : "Координаты получены");
+                }
+            }));
+        });
+        root.addView(gpsButton);
 
         TextView faceTitle = new TextView(this);
         faceTitle.setText("Циферблат часов:");
