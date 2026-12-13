@@ -484,19 +484,36 @@ public class MainActivity extends Activity {
         syncAllButton.setOnClickListener(v -> syncAll());
         root.addView(syncAllButton);
 
-        Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
+                Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
         gpsButton.setOnClickListener(v -> {
             setStatus("Запрашиваю координаты…");
             log("GPS: запрос текущих координат...");
+            gpsWaiting = true;
+            gpsWaitSec = 0;
+            if (gpsWaitTick != null) uiTick.removeCallbacks(gpsWaitTick);
+            gpsWaitTick = new Runnable() {
+                @Override public void run() {
+                    if (!gpsWaiting) return;
+                    gpsWaitSec += 5;
+                    setStatus("Слушаю спутники… " + gpsWaitSec + " с");
+                    uiTick.postDelayed(this, 5000);
+                }
+            };
+            uiTick.postDelayed(gpsWaitTick, 5000);
             AppLocation.requestCurrent(this, (lat, lon, acc, err) -> runOnUiThread(() -> {
+                gpsWaiting = false;
+                if (gpsWaitTick != null) uiTick.removeCallbacks(gpsWaitTick);
                 if (err != null && lat == 0 && lon == 0) {
                     fail(err);
                 } else {
                     refreshSun();
                     log(String.format(Locale.US, "GPS: %.5f, %.5f (точность %.0f м)%s",
-                            lat, lon, acc, err != null ? " — " + err : ""));
-                    setStatus(acc > 200 ? "Координаты получены (низкая точность)"
-                            : "Координаты получены");
+                            lat, lon, acc, err != null ? " — " + err : " — свежий замер, спутники"));
+                    if (err == null) {
+                        setStatus("Свежий замер, точность " + (int) acc + " м");
+                    } else {
+                        setStatus("Готово (кэш)");
+                    }
                 }
             }));
         });
