@@ -51,7 +51,6 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
     private static final int LIVE_NOTIF_ID = 4242;
-    private static final int STATE_NOTIF_ID = 4243;  // тихая карточка о сбоях
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
@@ -112,7 +111,6 @@ public class AutoSyncWorker extends Worker {
         String state = lastOk ? "ok" : (partialSeen[0] ? "partial" : "fail");
         app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .edit().putString("last_sync_state", state).apply();
-        showStateCard(app, "ok".equals(state), "partial".equals(state));
         LogStore.add(app, "Автосинк (" + kind + "): результат — "
                 + ("ok".equals(state) ? "успех"
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
@@ -413,15 +411,6 @@ public class AutoSyncWorker extends Worker {
         if (pct >= 0) line2 += " · " + (day ? "день" : "ночь") + " " + pct + "%";
         String full = base + "\n" + line2;
 
-        // Цвет капсулы: день — от бледно-жёлтого к оранжевому,
-        // ночь — от голубого к тёмно-синему; плавно по проценту.
-        int color = -1;
-        if (pct >= 0) {
-            int from = day ? 0xFFF6C95D : 0xFF9FA8DA;
-            int to   = day ? 0xFFE65100 : 0xFF1A237E;
-            color = lerpColor(from, to, pct / 100f);
-        }
-
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(CH_LIVE, "Солнце: живая сводка",
@@ -440,9 +429,9 @@ public class AutoSyncWorker extends Worker {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
-        if (color != -1) b.setColor(color);
         b.setStyle(new Notification.BigTextStyle().bigText(full));
         if (pct >= 0) b.setProgress(100, pct, false);
+        if (pct >= 0) b.setColor(barColor(day, pct));
         try {
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -464,47 +453,60 @@ public class AutoSyncWorker extends Worker {
         } catch (Exception ignored) {}
     }
 
-    /** Плавное перетекание цвета полоски: от светлого к тёмному по ходу суток. */
-    private static int lerpColor(int from, int to, float t) {
-        int fr = android.graphics.Color.red(from), fg = android.graphics.Color.green(from), fb = android.graphics.Color.blue(from);
-        int tr = android.graphics.Color.red(to),   tg = android.graphics.Color.green(to),   tb = android.graphics.Color.blue(to);
-        return android.graphics.Color.rgb(
-                Math.round(fr + (tr - fr) * t),
-                Math.round(fg + (tg - fg) * t),
-                Math.round(fb + (tb - fb) * t));
+    /** Цвет полоски сводки: день — от бледно-жёлтой (#F6C95D) к оранжевой (#E65100),
+     *  ночь — от голубой (#9FA8DA) к тёмно-синей (#1A237E), плавно по проценту. */
+    static int barColor(boolean day, int pct) {
+        int from = day ? 0xFFF6C95D : 0xFF9FA8DA;
+        int to = day ? 0xFFE65100 : 0xFF1A237E;
+        float t = Math.max(0, Math.min(100, pct)) / 100f;
+        int r = (int) (((from >> 16) & 0xFF) + t * (((to >> 16) & 0xFF) - ((from >> 16) & 0xFF)));
+        int g = (int) (((from >> 8) & 0xFF) + t * (((to >> 8) & 0xFF) - ((from >> 8) & 0xFF)));
+        int bl = (int) ((from & 0xFF) + t * ((to & 0xFF) - (from & 0xFF)));
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
-    /** Тихая карточка о результате: появляется ТОЛЬКО при сбоях ("частично"/"ошибка"),
-     *  при успехе снимается автоматически. */
-    private static void showStateCard(Context ctx, boolean ok, boolean partial) {
-        try {
-            NotificationManager nm =
-                    (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            if (ok) {
-                nm.cancel(STATE_NOTIF_ID);
-                return;
-            }
-            if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel("sun_state", "Результат прогона",
-                        NotificationManager.IMPORTANCE_LOW);
-                ch.setSound(null, null);
-                ch.enableVibration(false);
-                ch.setShowBadge(false);
-                nm.createNotificationChannel(ch);
-            }
-            String text = partial
-                    ? "Прогон завершён частично: не все часы ответили"
-                    : "Прогон не удался: часы не ответили";
-            Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(ctx, "sun_state")
-                    : new Notification.Builder(ctx);
-            b.setSmallIcon(android.R.drawable.stat_notify_error)
-                    .setContentTitle("Open PW Sync")
-                    .setContentText(text)
-                    .setAutoCancel(true);
-            nm.notify(STATE_NOTIF_ID, b.build());
-        } catch (Exception ignored) {}
+    /** Тест цвета полоски: последовательно перекрашивает капсулу в пять состояний
+     *  (утро -> полдень -> предзакат -> сумерки -> ночь) с паузой 1,2 с.
+     *  Bluetooth не трогает; в конце возвращает честный цвет по текущему времени. */
+    public static void runColorTest(Context ctx) {
+        LogStore.add(ctx, "Тест цвета: прогон пяти состояний полоски");
+        Handler h = new Handler(Looper.getMainLooper());
+        int[][] steps = { {0, 10}, {1, 40}, {1, 85}, {0, 15}, {0, 75} }; // {day, pct}
+        for (int i = 0; i < steps.length; i++) {
+            final boolean d = steps[i][0] == 1;
+            final int pc = steps[i][1];
+            h.postDelayed(() -> publishLiveForced(ctx, d, pc), 1200L * (i + 1));
+        }
+        h.postDelayed(() -> publishSunLive(ctx), 1200L * (steps.length + 1));
+    }
+
+    /** Показ капсулы с принудительным цветом полоски (для теста цвета). */
+    private static void publishLiveForced(Context ctx, boolean day, int pct) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !nm.areNotificationsEnabled()) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CH_LIVE, "Солнце: живая сводка",
+                    NotificationManager.IMPORTANCE_LOW);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        String state = day ? "день" : "ночь";
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(ctx, CH_LIVE);
+        else b = new Notification.Builder(ctx);
+        b.setSmallIcon(android.R.drawable.ic_menu_today)
+                .setContentTitle("Тест цвета")
+                .setContentText(state + " " + pct + "%")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setStyle(new Notification.BigTextStyle().bigText("Тест цвета: " + state + " " + pct + "%"))
+                .setProgress(100, pct, false)
+                .setColor(barColor(day, pct));
+        nm.notify(LIVE_NOTIF_ID, b.build());
     }
 
     public static void testBackgroundVibe(Context context) {

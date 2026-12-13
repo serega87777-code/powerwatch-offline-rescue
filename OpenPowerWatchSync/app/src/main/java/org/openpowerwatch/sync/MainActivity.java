@@ -177,6 +177,7 @@ public class MainActivity extends Activity {
     private Button importButton;
     private Button copyLogButton;
     private Button testBgVibe;
+    private Button testColor;
     private Button backupFolderButton;
     private Button backupNowButton;
     private Button[] faceButtons;
@@ -686,6 +687,11 @@ public class MainActivity extends Activity {
         testBgVibe.setVisibility(View.GONE);
         root.addView(testBgVibe);
 
+        testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
+        testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
+        testColor.setVisibility(View.GONE);
+        root.addView(testColor);
+
         ScrollView outer = new ScrollView(this);
         outer.addView(root);
         setContentView(outer);
@@ -779,6 +785,7 @@ public class MainActivity extends Activity {
         importButton.setVisibility(vis);
         copyLogButton.setVisibility(vis);
         testBgVibe.setVisibility(vis);
+        testColor.setVisibility(vis);
         backupFolderButton.setVisibility(vis);
         backupNowButton.setVisibility(vis);
         log(testsVisible
