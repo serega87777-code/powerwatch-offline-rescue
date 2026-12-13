@@ -16,10 +16,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Автобэкап раз в сутки: настройки, режимы часов, координаты, логи — в один JSON.
+ * Рядом с бэкапом сохраняется снимок журнала за последние 24 часа (txt).
  * Пишет в выбранную пользователем папку (SAF: телефон или флешка OTG).
  * Если папка недоступна — молча пишет на телефон и помечает «не слилось»;
  * досылает накопленное при следующей удачной записи в папку.
@@ -112,6 +114,20 @@ public final class Backup {
             byte[] data = root.toString(2).getBytes(StandardCharsets.UTF_8);
             String kb = String.format(Locale.US, "%.0f КБ", data.length / 1024.0);
 
+            // 4. Снимок журнала за 24 часа — отдельным txt рядом с бэкапом
+            String logReport;
+            try {
+                List<String> lines = LogStore.last24h(ctx);
+                StringBuilder sb = new StringBuilder();
+                for (String l : lines) sb.append(l).append("\n");
+                byte[] logsData = sb.toString().getBytes(StandardCharsets.UTF_8);
+                String logsFileName = "openpw_logs_" + stamp + ".txt";
+                String logsKb = String.format(Locale.US, "%.0f КБ", logsData.length / 1024.0);
+                logReport = saveSnapshot(ctx, logsFileName, logsData, logsKb);
+            } catch (Exception e) {
+                logReport = "логи: не удалось сохранить";
+            }
+
             // 3. Запись: сначала в выбранную папку, при неудаче — на телефон
             boolean toSaf = false;
             String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -142,7 +158,8 @@ public final class Backup {
                 if (missed > 0) flushPending(ctx);
                 markDone(ctx, 0);
                 return "Бэкап: " + fileName + " (" + kb + ") — записан в папку"
-                        + (missed > 0 ? ", дослано пропущенных: " + missed : "");
+                        + (missed > 0 ? ", дослано пропущенных: " + missed : "")
+                        + " | " + logReport;
             } else {
                 File local = new File(localDir(ctx), fileName);
                 FileOutputStream fos = new FileOutputStream(local);
@@ -151,10 +168,45 @@ public final class Backup {
                 long missed = missedCount(ctx) + 1;
                 markDone(ctx, missed);
                 return "Бэкап: " + fileName + " (" + kb + ") — не слилось ("
-                        + missed + " подряд), сохранено на телефоне";
+                        + missed + " подряд), сохранено на телефоне"
+                        + " | " + logReport;
             }
         } catch (Exception e) {
             return "Бэкап: ошибка — " + e.getClass().getSimpleName();
+        }
+    }
+
+    /** Пишет файл-снимок: сначала в SAF-папку, при неудаче — на телефон. */
+    private static String saveSnapshot(Context ctx, String fileName, byte[] data, String kb) {
+        if (data.length <= 1) return "логи пусты — снимок не нужен";
+        String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_FOLDER, null);
+        if (folder != null) {
+            try {
+                Uri dir = Uri.parse(folder);
+                Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
+                Uri newDoc = android.provider.DocumentsContract.createDocument(
+                        ctx.getContentResolver(), docUri, "text/plain", fileName);
+                if (newDoc != null) {
+                    OutputStream os = ctx.getContentResolver().openOutputStream(newDoc);
+                    if (os != null) {
+                        os.write(data);
+                        os.close();
+                        return "логи: " + fileName + " (" + kb + ") — записаны в папку";
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            File local = new File(localDir(ctx), fileName);
+            FileOutputStream fos = new FileOutputStream(local);
+            fos.write(data);
+            fos.close();
+            return "логи: " + fileName + " (" + kb + ") — не слились, сохранены на телефон";
+        } catch (Exception e) {
+            return "логи: не удалось сохранить";
         }
     }
 
@@ -171,7 +223,8 @@ public final class Backup {
             for (File f : pending) {
                 try {
                     Uri newDoc = android.provider.DocumentsContract.createDocument(
-                            ctx.getContentResolver(), docUri, "application/json", f.getName());
+                            ctx.getContentResolver(), docUri, f.getName().endsWith(".txt")
+                                    ? "text/plain" : "application/json", f.getName());
                     if (newDoc == null) continue;
                     OutputStream os = ctx.getContentResolver().openOutputStream(newDoc);
                     InputStream in = new FileInputStream(f);
@@ -214,4 +267,5 @@ public final class Backup {
             return "";
         }
     }
-                                   }
+                                                 }
+                        
