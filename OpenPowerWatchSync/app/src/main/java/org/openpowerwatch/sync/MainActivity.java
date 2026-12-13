@@ -181,6 +181,10 @@ public class MainActivity extends Activity {
     private Button backupNowButton;
     private Button[] faceButtons;
     private boolean testsVisible = false;
+    
+    private boolean gpsWaiting = false;
+    private int gpsWaitSec = 0;
+    private Runnable gpsWaitTick;
 
     private final Handler uiTick = new Handler(Looper.getMainLooper());
     private final Runnable tickRunner = new Runnable() {
