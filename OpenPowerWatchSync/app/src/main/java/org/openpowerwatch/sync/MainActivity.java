@@ -223,10 +223,14 @@ public class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
         AppLocation.init(this);
-        engine = SyncEngine.get(this);
+                engine = SyncEngine.get(this);
         AppLocation.autoRefresh(this);
-        engine.setListener(engineListener);
-        uiHook = engineListener;
+        if (engine != null) {
+            engine.setListener(engineListener);
+            uiHook = engineListener;
+        } else {
+            log("SyncEngine не создан — запуск без движка (см. журнал)");
+        }
         buildUi();
         loadLogHistory();
 
