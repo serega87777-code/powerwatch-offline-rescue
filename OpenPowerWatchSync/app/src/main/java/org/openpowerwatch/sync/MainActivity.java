@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
+    private CheckBox dndBox;
     private CheckBox cbShowCountdown;
     private SyncEngine engine;
     private String currentMac;
@@ -177,7 +178,6 @@ public class MainActivity extends Activity {
     private Button importButton;
     private Button copyLogButton;
     private Button testBgVibe;
-    private Button testColor;
     private Button backupFolderButton;
     private Button backupNowButton;
     private Button[] faceButtons;
@@ -610,6 +610,18 @@ public class MainActivity extends Activity {
         });
         root.addView(buzzBox);
 
+        dndBox = new CheckBox(this);
+        dndBox.setText("Уважать Не беспокоить (часы)");
+        dndBox.setTextColor(text);
+        dndBox.setButtonTintList(ColorStateList.valueOf(dim));
+        dndBox.setChecked(getPrefs().getBoolean("respect_dnd_watch", false));
+        dndBox.setOnCheckedChangeListener((b, on) -> {
+            getPrefs().edit().putBoolean("respect_dnd_watch", on).apply();
+            log(on ? "Уважение Не беспокоить включено: часы молчат в тихом режиме"
+                   : "Уважение Не беспокоить выключено");
+        });
+        root.addView(dndBox);
+
         exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
         exportButton.setOnClickListener(v -> exportSettings());
         exportButton.setVisibility(View.GONE);
@@ -686,11 +698,6 @@ public class MainActivity extends Activity {
         });
         testBgVibe.setVisibility(View.GONE);
         root.addView(testBgVibe);
-
-        testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
-        testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
-        testColor.setVisibility(View.GONE);
-        root.addView(testColor);
 
         ScrollView outer = new ScrollView(this);
         outer.addView(root);
@@ -785,7 +792,6 @@ public class MainActivity extends Activity {
         importButton.setVisibility(vis);
         copyLogButton.setVisibility(vis);
         testBgVibe.setVisibility(vis);
-        testColor.setVisibility(vis);
         backupFolderButton.setVisibility(vis);
         backupNowButton.setVisibility(vis);
         log(testsVisible

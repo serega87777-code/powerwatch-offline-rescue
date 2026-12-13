@@ -84,8 +84,12 @@ public class AutoSyncWorker extends Worker {
             boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getBoolean("vibrate_on_sync", true);
             if (vibeOn) {
-                LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
-                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                if (dndBlocksWatchVibe(app)) {
+                    LogStore.add(app, "Вибро-отметка (" + label + "): Не беспокоить активно — вибрация на часы пропущена");
+                } else {
+                    LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
+                    SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                }
                 Result r = syncAll();
                 scheduleNextSunSync(app);
                 return r;
@@ -272,6 +276,25 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
+    /** Проверка: включена ли галочка «Уважать Не беспокоить» и активен ли
+     *  режим «Не беспокоить» (любой уровень, кроме «выключен»). */
+    static boolean dndBlocksWatchVibe(Context ctx) {
+        android.content.SharedPreferences sp =
+                ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (!sp.getBoolean("respect_dnd_watch", false)) return false;
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        try {
+            int f = nm.getCurrentInterruptionFilter();
+            return f == NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                || f == NotificationManager.INTERRUPTION_FILTER_NONE
+                || f == NotificationManager.INTERRUPTION_FILTER_ALARMS;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -432,6 +455,7 @@ public class AutoSyncWorker extends Worker {
         b.setStyle(new Notification.BigTextStyle().bigText(full));
         if (pct >= 0) b.setProgress(100, pct, false);
         if (pct >= 0) b.setColor(barColor(day, pct));
+        if (Build.VERSION.SDK_INT >= 26) b.setColorized(true);
         try {
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -506,6 +530,7 @@ public class AutoSyncWorker extends Worker {
                 .setStyle(new Notification.BigTextStyle().bigText("Тест цвета: " + state + " " + pct + "%"))
                 .setProgress(100, pct, false)
                 .setColor(barColor(day, pct));
+        if (Build.VERSION.SDK_INT >= 26) b.setColorized(true);
         nm.notify(LIVE_NOTIF_ID, b.build());
     }
 
@@ -575,7 +600,11 @@ public class AutoSyncWorker extends Worker {
             boolean vibeOn = sp.getBoolean("vibrate_on_sync", true);
             if (vibeOn) {
                 LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
-                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                if (dndBlocksWatchVibe(app)) {
+                    LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
+                } else {
+                    SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                }
                 notifyMark(app, label, true, eventTime);
             } else {
                 LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
