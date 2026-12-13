@@ -702,6 +702,10 @@ public class MainActivity extends Activity {
 
         ScrollView outer = new ScrollView(this);
         outer.addView(root);
+        testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
+        testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
+        testColor.setVisibility(View.GONE);
+        root.addView(testColor);
         setContentView(outer);
 
         if (Build.VERSION.SDK_INT >= 21) {
