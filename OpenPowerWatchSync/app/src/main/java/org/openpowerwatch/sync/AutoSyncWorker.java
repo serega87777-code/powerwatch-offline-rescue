@@ -50,7 +50,7 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
-    public static final int LIVE_NOTIF_ID = 4242;
+    private static final int LIVE_NOTIF_ID = 4242;
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
@@ -81,14 +81,16 @@ public class AutoSyncWorker extends Worker {
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
-            if (vibeAllowed(app)) {
+            boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getBoolean("vibrate_on_sync", true);
+            if (vibeOn) {
                 LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
                 SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
                 Result r = syncAll();
                 scheduleNextSunSync(app);
                 return r;
             } else {
-                LogStore.add(app, "Вибро-отметка (" + label + "): пропущена (галочка или «Не беспокоить»)");
+                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
                 scheduleNextSunSync(app);
                 return Result.success();
             }
@@ -270,20 +272,6 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
-    /** Разрешена ли вибрация на часы: галочка включена, и если выбрано уважать
-     *  «Не беспокоить» — режим сейчас не активен. */
-    static boolean vibeAllowed(Context app) {
-        android.content.SharedPreferences sp = app.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        if (!sp.getBoolean("vibrate_on_sync", true)) return false;
-        if (sp.getBoolean("respect_dnd_hours", false)) {
-            NotificationManager nmm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
-            int filt = nmm != null ? nmm.getCurrentInterruptionFilter()
-                    : NotificationManager.INTERRUPTION_FILTER_ALL;
-            if (filt != NotificationManager.INTERRUPTION_FILTER_ALL) return false;
-        }
-        return true;
-    }
-
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -373,11 +361,29 @@ public class AutoSyncWorker extends Worker {
         Notification n = buildSunLiveNotification(ctx);
         if (n == null) return;
         nm.notify(LIVE_NOTIF_ID, n);
+
+        // В журнал пишем только когда меняются сами времена — иначе тик заспамит журнал.
+        try {
+            android.content.SharedPreferences sp =
+                    ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
+            String prevText = sp.getString("last_live_text", null);
+            if (!sLastLiveBase.equals(prevText)) {
+                sp.edit().putString("last_live_text", sLastLiveBase).apply();
+                LogStore.add(ctx, "Живая сводка обновлена: " + sLastLiveBase);
+            }
+        } catch (Exception ignored) {}
     }
 
-    /** Собирает карточку живой сводки «Солнце» (используется и сервисом). 
-     *  Возвращает null, если времена недоступны. */
+    private static String sLastLiveBase = "";
+
+    /** Собирает уведомление-сводку без публикации. Используется и воркером,
+     *  и ForegroundService (одна карточка в шторке на двоих). Может вернуть null,
+     *  если времена посчитать не удалось — тогда сервис покажет запасную карточку. */
     public static Notification buildSunLiveNotification(Context ctx) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return null;
+
         long now = System.currentTimeMillis();
         long sunrise = SunTimes.nextSunrise(now);
         long sunset = SunTimes.nextSunset(now);
@@ -451,7 +457,7 @@ public class AutoSyncWorker extends Worker {
         b.setStyle(new Notification.BigTextStyle().bigText(full));
         if (pct >= 0) b.setProgress(100, pct, false);
         if (pct >= 0) b.setColor(barColor(day, pct));
-        if (Build.VERSION.SDK_INT >= 26) b.setColorized(true);
+        if (Build.VERSION.SDK_INT >= 27) b.setColorized(true);
         try {
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -459,16 +465,7 @@ public class AutoSyncWorker extends Worker {
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
             }
         } catch (Exception ignored) {}
-        // В журнал пишем только когда меняются сами времена — иначе тик заспамит журнал.
-        try {
-            android.content.SharedPreferences sp =
-                    ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
-            String prevText = sp.getString("last_live_text", null);
-            if (!base.equals(prevText)) {
-                sp.edit().putString("last_live_text", base).apply();
-                LogStore.add(ctx, "Живая сводка обновлена: " + base);
-            }
-        } catch (Exception ignored) {}
+        sLastLiveBase = base;
         return b.build();
     }
 
@@ -524,8 +521,8 @@ public class AutoSyncWorker extends Worker {
                 .setShowWhen(false)
                 .setStyle(new Notification.BigTextStyle().bigText("Тест цвета: " + state + " " + pct + "%"))
                 .setProgress(100, pct, false)
-                .setColor(barColor(day, pct));
-        if (Build.VERSION.SDK_INT >= 26) b.setColorized(true);
+                .setColor(barColor(day, pct))
+                .setColorized(true);
         nm.notify(LIVE_NOTIF_ID, b.build());
     }
 
@@ -592,12 +589,27 @@ public class AutoSyncWorker extends Worker {
             }
             sp.edit().putString(KEY_LAST_MARK, fingerprint).apply();
 
-            if (vibeAllowed(app)) {
-                LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
-                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
-                notifyMark(app, label, true, eventTime);
+            boolean vibeOn = sp.getBoolean("vibrate_on_sync", true);
+            boolean respectDnd = sp.getBoolean("respect_dnd_watch", false);
+            if (vibeOn) {
+                NotificationManager dndNm =
+                        (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                int filter;
+                try {
+                    filter = dndNm != null ? dndNm.getCurrentInterruptionFilter()
+                            : NotificationManager.INTERRUPTION_FILTER_ALL;
+                } catch (Exception e) {
+                    filter = NotificationManager.INTERRUPTION_FILTER_ALL;
+                }
+                if (respectDnd && filter != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                    LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
+                } else {
+                    LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
+                    SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                    notifyMark(app, label, true, eventTime);
+                }
             } else {
-                LogStore.add(app, "Вибро-отметка (" + label + "): пропущена (галочка или «Не беспокоить»)");
+                LogStore.add(app, "Вибро-отметка (" + label + "): выключена галочкой");
             }
 
             // Синк — через WorkManager: переживёт Doze и не тормозит приёмник.

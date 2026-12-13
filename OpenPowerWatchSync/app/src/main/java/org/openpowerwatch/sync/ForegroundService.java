@@ -13,11 +13,12 @@ import android.os.Looper;
 import androidx.annotation.Nullable;
 
 public class ForegroundService extends Service {
-    // Склейка карточек: сервис и живая сводка — теперь одно уведомление (общий id).
-    public static final int NOTIF_ID = AutoSyncWorker.LIVE_NOTIF_ID;
-    // Старый id карточки сервиса: убираем «замороженный» кадр прошлой версии.
+    // Тот же id, что у живой сводки воркера: сервис и воркер обновляют ОДНУ карточку.
+    private static final int NOTIF_ID = 4242;
+    // Старый кадр из прежних сборок (иконка-компас) — убираем при старте.
     private static final int OLD_NOTIF_ID = 991;
     private static final String CHANNEL_ID = "fg_sync_channel";
+
     private Handler handler;
     private Runnable updater;
 
@@ -56,7 +57,8 @@ public class ForegroundService extends Service {
 
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Фоновая работа", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
+                    "Фоновая работа", NotificationManager.IMPORTANCE_LOW);
             ch.setSound(null, null);
             ch.enableVibration(false);
             NotificationManager nm = getSystemService(NotificationManager.class);
@@ -64,22 +66,26 @@ public class ForegroundService extends Service {
         }
     }
 
-    /** Карточка сервиса — сама живая сводка «Солнце»: времена, отсчёт, цветная полоска.
-     *  Если сводку собрать не удалось (нет времён) — простой запасной вариант. */
+    /** Единственная карточка в шторке — та же живая сводка, что и у воркера. */
     private Notification buildNotif() {
         Notification n = AutoSyncWorker.buildSunLiveNotification(this);
         if (n != null) return n;
+        // Запасной кадр, если времена посчитать не удалось.
         Notification.Builder b;
-        if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CHANNEL_ID);
-        else b = new Notification.Builder(this);
-        return b.setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setContentTitle("Слежение за солнцем")
+        if (Build.VERSION.SDK_INT >= 26) {
+            b = new Notification.Builder(this, CHANNEL_ID);
+        } else {
+            b = new Notification.Builder(this);
+        }
+        return b.setContentTitle("Слежение за солнцем")
                 .setContentText("Считаем время...")
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .setOngoing(true)
                 .build();
     }
 
     private void updateNotif() {
+        // Обновляем ту же сводку (id 4242) — публикует её воркер.
         AutoSyncWorker.publishSunLive(this);
     }
 }
