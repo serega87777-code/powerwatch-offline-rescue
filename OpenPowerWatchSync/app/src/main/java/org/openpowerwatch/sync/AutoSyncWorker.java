@@ -83,7 +83,26 @@ public class AutoSyncWorker extends Worker {
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
             boolean vibeOn = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getBoolean("vibrate_on_sync", true);
+            boolean respectDnd = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getBoolean("respect_dnd_watch", false);
+            if (vibeOn && respectDnd) {
+                NotificationManager dndNm =
+                        (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                int filter;
+                try {
+                    filter = dndNm != null ? dndNm.getCurrentInterruptionFilter()
+                            : NotificationManager.INTERRUPTION_FILTER_ALL;
+                } catch (Exception e) {
+                    filter = NotificationManager.INTERRUPTION_FILTER_ALL;
+                }
+                if (filter != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                    LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
+                    scheduleNextSunSync(app);
+                    return Result.success();
+                }
+            }
             if (vibeOn) {
+
                 LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
                 SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
                 Result r = syncAll();
