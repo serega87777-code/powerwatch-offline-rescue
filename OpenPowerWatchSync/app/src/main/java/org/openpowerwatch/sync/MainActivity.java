@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
@@ -73,6 +74,7 @@ public class MainActivity extends Activity {
     private CheckBox cbShowCountdown;
     private SyncEngine engine;
     private String currentMac;
+    private long startMs;
 
     /** Постоянный мост: воркер пробрасывает статусы в UI, даже когда
      *  официальный слушатель движка подменён AutoListener'ом. */
@@ -211,6 +213,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         installCrashCatcher();
+        startMs = SystemClock.elapsedRealtime();
         try {
             initApp();
         } catch (Throwable t) {
@@ -223,7 +226,7 @@ public class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
         AppLocation.init(this);
-                engine = SyncEngine.get(this);
+        engine = SyncEngine.get(this);
         AppLocation.autoRefresh(this);
         if (engine != null) {
             engine.setListener(engineListener);
@@ -242,6 +245,8 @@ public class MainActivity extends Activity {
 
         requestNeededPermissions();
         setStatus("Готово");
+        log("Старт: интерфейс готов за " + (SystemClock.elapsedRealtime() - startMs) + " мс"
+                + (SystemClock.elapsedRealtime() - startMs > 3000 ? " — медленно, стоит разобраться" : ""));
         if (getPrefs().getBoolean("autosync", false)) {
             AutoSyncWorker.schedule(this, 12);
         }
