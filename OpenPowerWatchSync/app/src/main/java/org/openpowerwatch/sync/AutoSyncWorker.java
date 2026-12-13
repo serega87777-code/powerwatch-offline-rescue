@@ -10,7 +10,6 @@ import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -51,9 +50,7 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
-    private static final String CH_STATE = "sync_state";
     private static final int LIVE_NOTIF_ID = 4242;
-    private static final int STATE_NOTIF_ID = 4243;
     private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
@@ -70,13 +67,13 @@ public class AutoSyncWorker extends Worker {
         Context app = getApplicationContext();
         String kind = eventKind();
 
-        // Тик живой сводки: только двигает полоску и процент, к часам не подключается.
+        long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
+
+        // Тик живой сводки: только обновляет полоску и отсчёт, к часам не подключается.
         if (kind.equals("livetick")) {
             publishSunLive(app);
             return Result.success();
         }
-
-        long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
@@ -120,10 +117,6 @@ public class AutoSyncWorker extends Worker {
 
         // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
         publishSunLive(app);
-
-        // Тихая карточка о результате: только при проблемах.
-        // При успехе — молчим и снимаем старую карточку о сбое, если была.
-        publishSyncState(app, state);
 
         // Автобэкап: не чаще раза в сутки, после завершения прогона.
         // Если папка бэкапа недоступна — Backup сам молча сохранит на телефон
@@ -279,37 +272,6 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
-    /** Тихая карточка о результате прогона: только при проблемах. */
-    private static void publishSyncState(Context ctx, String state) {
-        NotificationManager nm =
-                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null || !nm.areNotificationsEnabled()) return;
-
-        if ("ok".equals(state)) {
-            nm.cancel(STATE_NOTIF_ID);
-            return;
-        }
-
-        NotificationChannel ch = new NotificationChannel(CH_STATE, "Состояние синка",
-                NotificationManager.IMPORTANCE_LOW);
-        ch.setSound(null, null);
-        ch.enableVibration(false);
-        ch.setShowBadge(false);
-        nm.createNotificationChannel(ch);
-
-        String msg = "partial".equals(state)
-                ? "Прогон завершён частично: не все часы ответили"
-                : "Прогон завершился с ошибкой";
-        Notification n = new Notification.Builder(ctx, CH_STATE)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("Open PW Sync")
-                .setContentText(msg)
-                .setAutoCancel(true)
-                .setTimeoutAfter(30 * 60_000L)
-                .build();
-        nm.notify(STATE_NOTIF_ID, n);
-    }
-
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -378,39 +340,20 @@ public class AutoSyncWorker extends Worker {
     }
 
     // ================== ЖИВАЯ СВОДКА «СОЛНЦЕ» ==================
-    // Постоянное (ongoing) беззвучное уведомление: заголовок — ближайшее
-    // событие («Восход»/«Закат»), в тексте — оба времени, обратный отсчёт
-    // до ближайшего события и процент пройденного дня/ночи с полоской.
-    // Полоска перекрашивается каждый тик: днём — от бледно-жёлтой к
-    // глубокому оранжевому, ночью — от голубой к тёмно-синей.
-    // Обновляется тиком каждые 15 минут, при планировании будильника
-    // и после каждого автосинка. К часам не подключается.
+    // Постоянное (ongoing) беззвучное уведомление с временем ближайших
+    // восхода и заката. ColorOS может показывать его как «живое оповещение»
+    // (капсула у выреза камеры, экран блокировки, AOD) — управление в
+    // Настройки -> Уведомления -> Живые оповещения. Времена показываются
+    // те же, по которым звенит отметка (со сдвигом +5 минут из SunTimes).
+    // Обновляется при планировании будильника и после каждого автосинка.
 
     private static String hhmm(long t) {
         return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t));
     }
 
-    /** «через 11 ч 28 мин» / «через 5 мин» до события. */
-    private static String countdown(long eventTime, long now) {
-        long d = eventTime - now;
-        if (d < 0) d = 0;
-        long min = (d + 59_999L) / 60_000L;
-        if (min < 1) return "уже сейчас";
-        long h = min / 60L;
-        min = min % 60L;
-        if (h > 0) return "через " + h + " ч " + min + " мин";
-        return "через " + min + " мин";
-    }
-
-    /** Плавное смешение двух цветов по доле f (0..1). */
-    private static int lerpColor(int from, int to, float f) {
-        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * f);
-        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * f);
-        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f);
-        return Color.argb(255, r, g, b);
-    }
-
-    /** Публикует/обновляет постоянное уведомление-сводку «Солнце». */
+    /** Публикует/обновляет постоянное уведомление-сводку «Солнце».
+     *  Заголовок — ближайшее событие одним словом («Восход»/«Закат») для капсулы,
+     *  первая строка — времена восхода и заката, вторая — отсчёт и прогресс дня/ночи. */
     public static void publishSunLive(Context ctx) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -421,44 +364,52 @@ public class AutoSyncWorker extends Worker {
         long sunset = SunTimes.nextSunset(now);
         if (sunrise == -1 && sunset == -1) return;
 
-        // Заголовок капсулы: ближайшее событие одним словом.
-        String title;
-        if (sunrise != -1 && sunset != -1) title = (sunrise < sunset) ? "Восход" : "Закат";
-        else if (sunrise != -1) title = "Восход";
-        else title = "Закат";
-
+        // Первая строка: времена событий.
         StringBuilder sb = new StringBuilder();
-        if (sunrise != -1) sb.append(hhmm(sunrise));
+        if (sunrise != -1) sb.append("Восход ").append(hhmm(sunrise));
         if (sunset != -1) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append("Закат ").append(hhmm(sunset));
         }
         String base = sb.toString();
 
-        long nearest;
-        if (sunrise != -1 && sunset != -1) nearest = Math.min(sunrise, sunset);
-        else if (sunrise != -1) nearest = sunrise;
-        else nearest = sunset;
+        // Короткий заголовок капсулы: ближайшее событие одним словом.
+        String title;
+        if (sunrise != -1 && sunset != -1) title = (sunrise < sunset) ? "Восход" : "Закат";
+        else if (sunrise != -1) title = "Восход";
+        else title = "Закат";
+
+        // Отсчёт до ближайшего события.
+        long nearest = (sunrise != -1 && sunset != -1) ? Math.min(sunrise, sunset)
+                : (sunrise != -1 ? sunrise : sunset);
+        long msLeft = Math.max(0, nearest - now);
+        long hh = msLeft / 3600000;
+        long mm = (msLeft % 3600000) / 60000;
+        StringBuilder in = new StringBuilder("через ");
+        if (hh > 0) in.append(hh).append(" ч ");
+        in.append(mm).append(" мин");
 
         // Прогресс: днём — от восхода к закату, ночью — от заката к восходу.
+        boolean day = (sunrise != -1 && sunset != -1 && sunset < sunrise);
         int pct = -1;
-        boolean isDay = (sunrise != -1 && sunset != -1 && now > sunrise && now < sunset);
-        long start = -1, end = -1;
-        if (isDay) {
-            start = SunTimes.nextSunrise(now - 24L * 3600_000L); // самый свежий восход
-            end = sunset;
+        long startP = -1, endP = -1;
+        if (day) {
+            endP = sunset;
+            startP = SunTimes.nextSunrise(now - 24L * 3600_000L);
         } else if (sunrise != -1) {
-            start = SunTimes.nextSunset(now - 24L * 3600_000L);  // самый свежий закат
-            end = sunrise;
+            endP = sunrise;
+            startP = SunTimes.nextSunset(now - 24L * 3600_000L);
         }
-        if (start != -1 && end != -1 && start < now && now < end && end > start) {
-            pct = (int) ((now - start) * 100L / (end - start));
+        if (startP != -1 && endP != -1 && startP < now && now < endP && endP > startP) {
+            pct = (int) ((now - startP) * 100L / (endP - startP));
             if (pct < 0) pct = 0;
             if (pct > 100) pct = 100;
         }
 
-        String text = base + " · " + countdown(nearest, now)
-                + (pct >= 0 ? " · " + (isDay ? "день" : "ночь") + " " + pct + "%" : "");
+        // Вторая строка: отсчёт и процент.
+        String line2 = in.toString();
+        if (pct >= 0) line2 += " · " + (day ? "день" : "ночь") + " " + pct + "%";
+        String full = base + "\n" + line2;
 
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -474,18 +425,12 @@ public class AutoSyncWorker extends Worker {
         }
         b.setSmallIcon(android.R.drawable.ic_menu_today)
                 .setContentTitle(title)
-                .setContentText(text)
+                .setContentText(base)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
-        if (pct >= 0) {
-            b.setProgress(100, pct, false);
-            // Полоска дышит временем суток: день светлеет к рассвету и темнеет
-            // к закату, ночь — от сумерек к глубокой темноте перед рассветом.
-            int from = isDay ? 0xFFF6C95D : 0xFF9FA8DA;
-            int to = isDay ? 0xFFE65100 : 0xFF1A237E;
-            b.setColor(lerpColor(from, to, pct / 100f));
-        }
+        b.setStyle(new Notification.BigTextStyle().bigText(full));
+        if (pct >= 0) b.setProgress(100, pct, false);
         try {
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -496,13 +441,15 @@ public class AutoSyncWorker extends Worker {
         nm.notify(LIVE_NOTIF_ID, b.build());
 
         // В журнал пишем только когда меняются сами времена — иначе тик заспамит журнал.
-        android.content.SharedPreferences sp =
-                ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        String prevText = sp.getString("last_live_text", null);
-        if (!base.equals(prevText)) {
-            sp.edit().putString("last_live_text", base).apply();
-            LogStore.add(ctx, "Живая сводка обновлена: " + base);
-        }
+        try {
+            android.content.SharedPreferences sp =
+                    ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
+            String prevText = sp.getString("last_live_text", null);
+            if (!base.equals(prevText)) {
+                sp.edit().putString("last_live_text", base).apply();
+                LogStore.add(ctx, "Живая сводка обновлена: " + base);
+            }
+        } catch (Exception ignored) {}
     }
 
     public static void testBackgroundVibe(Context context) {
@@ -668,15 +615,15 @@ public class AutoSyncWorker extends Worker {
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
         scheduleNextSunAlarm(context);
 
-        // Тик живой сводки: только двигает полоску и процент, к часам не подключается.
+        // Тик живой сводки: обновляет полоску прогресса каждые 15 минут без синка.
         try {
-            Data data = new Data.Builder().putString(KEY_TYPE, "livetick").build();
-            PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(
+            Data tickData = new Data.Builder().putString(KEY_TYPE, "livetick").build();
+            PeriodicWorkRequest tickReq = new PeriodicWorkRequest.Builder(
                     AutoSyncWorker.class, 15, TimeUnit.MINUTES)
-                    .setInputData(data)
+                    .setInputData(tickData)
                     .build();
-            wm.enqueueUniquePeriodicWork(LIVE_TICK_NAME,
-                    ExistingPeriodicWorkPolicy.REPLACE, request);
+            wm.enqueueUniquePeriodicWork(
+                    LIVE_TICK_NAME, ExistingPeriodicWorkPolicy.REPLACE, tickReq);
         } catch (Exception ignored) {}
 
         LogStore.add(context, "Автосинк включён: страховка 01:00 и 06:00 + по восходу/закату + тик сводки каждые 15 мин");

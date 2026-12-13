@@ -258,7 +258,7 @@ public class MainActivity extends Activity {
         cbShowCountdown.setText("Показывать отсчет в шторке");
         cbShowCountdown.setPadding(0, 16, 0, 16);
         cbShowCountdown.setTextColor(C[palette()][TEXT]);
-        cbShowCountdown.setVisibility(View.GONE);
+        cbShowCountdown.setVisibility(View.VISIBLE);
 
         boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
                 .getBoolean("show_countdown", true);
