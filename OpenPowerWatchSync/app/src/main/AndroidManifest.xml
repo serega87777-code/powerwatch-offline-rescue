@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Живые оповещения (Live Updates / promoted notifications):
+         без этого разрешения ColorOS не считает наши ongoing-уведомления
+         "живыми" и не показывает приложение в одноимённом разделе настроек.
+         На старых версиях Android неизвестные разрешения игнорируются — безопасно. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
     <!-- Фоновый сервис -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
