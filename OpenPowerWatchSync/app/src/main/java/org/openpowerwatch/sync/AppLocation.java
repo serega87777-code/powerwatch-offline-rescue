@@ -81,7 +81,7 @@ public final class AppLocation {
 
     /**
      * Колбэк запроса свежих координат.
-     * note == null — свежий замер со спутников (или хороший сетевой).
+     * note == null — свежий замер со спутников.
      * note != null и координаты не нулевые — отдался кэш или грубая точка, причина в note.
      * note != null и координаты нулевые — ничего не получили, причина в note.
      */
@@ -114,6 +114,31 @@ public final class AppLocation {
             final Handler handler = new Handler(Looper.getMainLooper());
             final boolean[] done = { false };
             final Location[] best = { null };
+            final LocationListener[] listenerBox = new LocationListener[1];
+
+            // Останавливает прослушку и отдаёт результат (если точка есть)
+            final Runnable finish = new Runnable() {
+                @Override public void run() {
+                    if (done[0]) return;
+                    done[0] = true;
+                    handler.removeCallbacksAndMessages(null);
+                    try {
+                        if (listenerBox[0] != null) lm.removeUpdates(listenerBox[0]);
+                    } catch (Exception ignored) {}
+                    Location b = best[0];
+                    if (b != null) {
+                        save(ctx, b.getLatitude(), b.getLongitude());
+                        if (b.getAccuracy() <= GOOD_ACCURACY_M) {
+                            cb.onResult(b.getLatitude(), b.getLongitude(),
+                                    b.getAccuracy(), null);
+                        } else {
+                            cb.onResult(b.getLatitude(), b.getLongitude(),
+                                    b.getAccuracy(),
+                                    "точка получена, но грубая (сеть, не спутники)");
+                        }
+                    }
+                }
+            };
 
             final LocationListener listener = new LocationListener() {
                 @Override public void onLocationChanged(Location loc) {
@@ -121,28 +146,14 @@ public final class AppLocation {
                     if (best[0] == null || loc.getAccuracy() < best[0].getAccuracy()) {
                         best[0] = loc;
                     }
-                    if (loc.getAccuracy() <= GOOD_ACCURACY_M && finishBox[0] != null) {
-                        finishBox[0].run();
-                    }
+                    if (loc.getAccuracy() <= GOOD_ACCURACY_M) finish.run();
                 }
                 @Override public void onProviderDisabled(String p) {}
                 @Override public void onProviderEnabled(String p) {}
                 @SuppressWarnings("deprecation")
                 @Override public void onStatusChanged(String p, int s, android.os.Bundle ex) {}
             };
-
-            final Runnable[] finishBox = new Runnable[1];
-            finishBox[0] = () -> {
-                if (done[0]) return;
-                done[0] = true;
-                handler.removeCallbacksAndMessages(null);
-                try { lm.removeUpdates(listener); } catch (Exception ignored) {}
-                Location b = best[0];
-                if (b != null) {
-                    save(ctx, b.getLatitude(), b.getLongitude());
-                    cb.onResult(b.getLatitude(), b.getLongitude(), b.getAccuracy(), null);
-                }
-            };
+            listenerBox[0] = listener;
 
             boolean any = false;
             try {
@@ -176,22 +187,22 @@ public final class AppLocation {
 
             handler.postDelayed(() -> {
                 if (done[0]) return;
+                if (best[0] != null) {
+                    finish.run();
+                    return;
+                }
                 done[0] = true;
-                try { lm.removeUpdates(listener); } catch (Exception ignored) {}
-                Location b = best[0];
-                if (b != null) {
-                    save(ctx, b.getLatitude(), b.getLongitude());
-                    cb.onResult(b.getLatitude(), b.getLongitude(), b.getAccuracy(),
-                            "свежая точка получена, но точность грубая (сеть, не спутники)");
+                handler.removeCallbacksAndMessages(null);
+                try {
+                    if (listenerBox[0] != null) lm.removeUpdates(listenerBox[0]);
+                } catch (Exception ignored) {}
+                Location c = bestLastKnown(lm);
+                if (c != null) {
+                    save(ctx, c.getLatitude(), c.getLongitude());
+                    cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
+                            "спутники не пойманы за 20 с, отдан кэш (последняя известная точка)");
                 } else {
-                    Location c = bestLastKnown(lm);
-                    if (c != null) {
-                        save(ctx, c.getLatitude(), c.getLongitude());
-                        cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
-                                "спутники не пойманы за 20 с, отдан кэш (последняя известная точка)");
-                    } else {
-                        cb.onResult(0, 0, 0, "За 20 с координаты не получены — выйдите на открытое небо");
-                    }
+                    cb.onResult(0, 0, 0, "За 20 с координаты не получены — выйдите на открытое небо");
                 }
             }, TIMEOUT_MS);
         } catch (Exception e) {
@@ -209,4 +220,4 @@ public final class AppLocation {
     }
 
     private AppLocation() {}
-                             }
+                        }
