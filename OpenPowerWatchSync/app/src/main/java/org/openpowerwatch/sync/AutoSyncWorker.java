@@ -137,7 +137,7 @@ public class AutoSyncWorker extends Worker {
                    : "partial".equals(state) ? "частично (не все часы)" : "ошибка"));
 
         // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
-        publishSunLive(app);
+        safePublishWithWeather(app);
 
         // Автобэкап: не чаще раза в сутки, после завершения прогона.
         // Если папка бэкапа недоступна — Backup сам молча сохранит на телефон
