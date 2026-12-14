@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.openpowerwatch.sync.Weather;
 
 public class AutoSyncWorker extends Worker {
 
@@ -374,6 +375,13 @@ public class AutoSyncWorker extends Worker {
     /** Публикует/обновляет постоянное уведомление-сводку «Солнце».
      *  Заголовок — ближайшее событие одним словом («Восход»/«Закат») для капсулы,
      *  первая строка — времена восхода и заката, вторая — отсчёт и прогресс дня/ночи. */
+        // ВСТАВЛЯТЬ ПЕРЕД public static void publishSunLive(Context ctx) {
+    private static void safePublishWithWeather(Context ctx) {
+        // Сначала обновляем погоду (если класс Weather существует)
+        Weather.refreshNow(ctx);
+        // Потом публикуем уведомление
+        publishSunLive(ctx);
+    }
     public static void publishSunLive(Context ctx) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
