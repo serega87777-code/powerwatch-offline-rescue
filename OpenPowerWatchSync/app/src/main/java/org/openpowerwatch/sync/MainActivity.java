@@ -218,8 +218,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        installCrashCatcher();
-        startMs = SystemClock.elapsedRealtime();
+   setContentView(R.layout.activity_main);
+   installCrashCatcher();
         try {
             initApp();
         } catch (Throwable t) {
