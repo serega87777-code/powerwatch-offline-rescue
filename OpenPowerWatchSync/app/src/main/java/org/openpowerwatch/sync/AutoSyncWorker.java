@@ -71,9 +71,10 @@ public class AutoSyncWorker extends Worker {
 
         // Тик живой сводки: только обновляет полоску и отсчёт, к часам не подключается.
         if (kind.equals("livetick")) {
-            publishSunLive(app);
-            return Result.success();
-        }
+    Weather.refreshNow(app);      // <-- Эта строка обновляет погоду
+    safePublishWithWeather(app);          // <-- Эта строка обновляет уведомление
+    return Result.success();
+}
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
@@ -512,7 +513,7 @@ public class AutoSyncWorker extends Worker {
             final int pc = steps[i][1];
             h.postDelayed(() -> publishLiveForced(ctx, d, pc), 1200L * (i + 1));
         }
-        h.postDelayed(() -> publishSunLive(ctx), 1200L * (steps.length + 1));
+        h.postDelayed(() -> safePublishWithWeather(ctx), 1200L * (steps.length));
     }
 
     /** Показ капсулы с принудительным цветом полоски (для теста цвета). */
