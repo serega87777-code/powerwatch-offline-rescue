@@ -243,6 +243,22 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
    setContentView(R.layout.activity_main);
+            // --- Инициализация тестовых кнопок (обязательно для toggleTests) ---
+    testButton = findViewById(R.id.test_button);
+    backupButton = findViewById(R.id.backup_button);
+    logButton = findViewById(R.id.log_button);
+    cbShowCountdown = findViewById(R.id.cb_show_countdown);
+    testSunset = findViewById(R.id.test_sunset);
+    testSunrise = findViewById(R.id.test_sunrise);
+    testError = findViewById(R.id.test_error);
+    exportButton = findViewById(R.id.export_button);
+    importButton = findViewById(R.id.import_button);
+    copyLogButton = findViewById(R.id.copy_log_button);
+    testBgVibe = findViewById(R.id.test_bg_vibe);
+    testColor = findViewById(R.id.test_color);
+    backupFolderButton = findViewById(R.id.backup_folder_button);
+    backupNowButton = findViewById(R.id.backup_now_button);
+    // ------------------------------------------------------------------
    installCrashCatcher();
         try {
             initApp();
