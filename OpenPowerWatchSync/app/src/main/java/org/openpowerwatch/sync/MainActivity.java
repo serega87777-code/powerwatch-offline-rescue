@@ -835,6 +835,7 @@ macInput.setOnLongClickListener(v -> {
     testsVisible = !testsVisible;
     int newVisibility = testsVisible ? View.VISIBLE : View.GONE;
 
+    // Основные кнопки
     if (testButton != null) {
         testButton.setVisibility(newVisibility);
     }
@@ -844,23 +845,46 @@ macInput.setOnLongClickListener(v -> {
     if (logButton != null) {
         logButton.setVisibility(newVisibility);
     }
-}
-        int vis = testsVisible ? View.VISIBLE : View.GONE;
-        cbShowCountdown.setVisibility(vis);
-        testSunset.setVisibility(vis);
-        testSunrise.setVisibility(vis);
-        testError.setVisibility(vis);
-        exportButton.setVisibility(vis);
-        importButton.setVisibility(vis);
-        copyLogButton.setVisibility(vis);
-        testBgVibe.setVisibility(vis);
-        testColor.setVisibility(vis);
-        backupFolderButton.setVisibility(vis);
-        backupNowButton.setVisibility(vis);
-        log(testsVisible
-                ? "Доп. кнопки показаны (тесты + бэкап + журнал)"
-                : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
+
+    // Тестовые и служебные кнопки
+    if (cbShowCountdown != null) {
+        cbShowCountdown.setVisibility(newVisibility);
     }
+    if (testSunset != null) {
+        testSunset.setVisibility(newVisibility);
+    }
+    if (testSunrise != null) {
+        testSunrise.setVisibility(newVisibility);
+    }
+    if (testError != null) {
+        testError.setVisibility(newVisibility);
+    }
+    if (exportButton != null) {
+        exportButton.setVisibility(newVisibility);
+    }
+    if (importButton != null) {
+        importButton.setVisibility(newVisibility);
+    }
+    if (copyLogButton != null) {
+        copyLogButton.setVisibility(newVisibility);
+    }
+    if (testBgVibe != null) {
+        testBgVibe.setVisibility(newVisibility);
+    }
+    if (testColor != null) {
+        testColor.setVisibility(newVisibility);
+    }
+    if (backupFolderButton != null) {
+        backupFolderButton.setVisibility(newVisibility);
+    }
+    if (backupNowButton != null) {
+        backupNowButton.setVisibility(newVisibility);
+    }
+
+    log(testsVisible
+            ? "Доп. кнопки показаны (тесты + бэкап + журнал)"
+            : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
+}
 
     private void exportSettings() {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
