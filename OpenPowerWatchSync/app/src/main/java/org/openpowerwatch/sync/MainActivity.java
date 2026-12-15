@@ -502,30 +502,38 @@ public class MainActivity extends Activity {
         }
 
         macInput = new EditText(this);
-        macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
-        macInput.setSingleLine(true);
-        macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        macInput.setTextColor(text);
-        macInput.setHintTextColor(dim);
-        macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
-        macInput.setText(getPrefs().getString("last_mac", ""));
-        macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
-        root.addView(macInput);
+macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
+macInput.setSingleLine(true);
+macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+macInput.setTextColor(text);
+macInput.setHintTextColor(dim);
+macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
+macInput.setText(getPrefs().getString("last_mac", ""));
 
-        Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
-        scanButton.setOnClickListener(v -> {
-            if (!hasPermissions()) { requestNeededPermissions(); return; }
-            engine.startScan(8000);
-        });
-        root.addView(scanButton);
+// Сначала добавляем поле на экран
+root.addView(macInput);
 
-        Button syncButton = styledButton("Синхронизировать время", btn, text);
-        syncButton.setOnClickListener(v -> syncNow());
-        root.addView(syncButton);
+// Создаем кнопки сканирования и синхронизации
+Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
+scanButton.setOnClickListener(v -> {
+    if (!hasPermissions()) { requestNeededPermissions(); return; }
+    engine.startScan(8000);
+});
+root.addView(scanButton);
 
-        Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
-        syncAllButton.setOnClickListener(v -> syncAll());
-        root.addView(syncAllButton);
+Button syncButton = styledButton("Синхронизировать время", btn, text);
+syncButton.setOnClickListener(v -> syncNow());
+root.addView(syncButton);
+
+Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
+syncAllButton.setOnClickListener(v -> syncAll());
+root.addView(syncAllButton);
+
+// ТОЛЬКО ПОСЛЕ создания всех кнопок вешаем слушатель
+macInput.setOnLongClickListener(v -> { 
+    toggleTests(); 
+    return true; 
+});
 
                 Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
         gpsButton.setOnClickListener(v -> {
