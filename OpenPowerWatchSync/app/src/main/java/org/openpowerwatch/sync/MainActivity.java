@@ -49,6 +49,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import android.widget.ProgressBar;
+import android.graphics.Color;
+import android.util.TypedValue;
+import android.graphics.Typeface;
 
 public class MainActivity extends Activity {
 
@@ -456,6 +460,37 @@ public class MainActivity extends Activity {
         int pad = dp(16);
         root.setPadding(pad, pad, pad, pad);
         root.setBackgroundColor(bg);
+                // --- НАЧАЛО БЛОКА: Статус, Прогресс, Ошибка ---
+        
+        // 1. Настраиваем готовый статус (используем переменную status из начала класса)
+        status = new TextView(this);
+        status.setId(View.generateViewId());
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        status.setTypeface(status.getTypeface(), Typeface.BOLD);
+        status.setText("Загрузка данных...");
+        status.setTextColor(Color.BLACK); // Цвет текста: черный (если хочешь свой цвет, замени Color.BLACK на text)
+        root.addView(status);
+
+        // 2. Создаем Прогресс-бар (крутилку)
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyle);
+        progressBar.setId(View.generateViewId());
+        progressBar.setVisibility(View.GONE); // Скрыт по умолчанию
+        LinearLayout.LayoutParams pbarParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pbarParams.setMargins(0, 16, 0, 0); // Отступ сверху 16dp
+        root.addView(progressBar, pbarParams);
+
+        // 3. Создаем надпись для Ошибки (красная)
+        errorText = new TextView(this);
+        errorText.setId(View.generateViewId());
+        errorText.setTextColor(Color.RED);
+        errorText.setVisibility(View.GONE); // Скрыта по умолчанию
+        LinearLayout.LayoutParams errParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        errParams.setMargins(0, 16, 0, 0); // Отступ сверху 16dp
+        root.addView(errorText, errParams);
+
+        // --- КОНЕЦ БЛОКА ---
 
         if (Build.VERSION.SDK_INT >= 20) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -987,4 +1022,27 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
+        private void showLoading() {
+        if (status != null) status.setVisibility(View.GONE);
+        if (progressBar != null) progressBar.setVisibility(View.VISIBLE);
+        if (errorText != null) errorText.setVisibility(View.GONE);
+    }
+
+    private void showSuccess(String message) {
+        if (status != null) {
+            status.setVisibility(View.VISIBLE);
+            status.setText(message);
+        }
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
+        if (errorText != null) errorText.setVisibility(View.GONE);
+    }
+
+    private void showError(String errorMessage) {
+        if (status != null) status.setVisibility(View.GONE);
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
+        if (errorText != null) {
+            errorText.setVisibility(View.VISIBLE);
+            errorText.setText(errorMessage);
+        }
+    }
 }
