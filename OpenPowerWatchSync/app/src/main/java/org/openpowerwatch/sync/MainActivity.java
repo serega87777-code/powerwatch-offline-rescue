@@ -194,19 +194,6 @@ public class MainActivity extends Activity {
                     Manifest.permission.ACCESS_FINE_LOCATION }, 42);
         }
     }
-
-    private Button testSunset;
-    private Button testSunrise;
-    private Button testError;
-    private Button exportButton;
-    private Button importButton;
-    private Button copyLogButton;
-    private Button testBgVibe;
-    private Button testColor;
-    private Button backupFolderButton;
-    private Button backupNowButton;
-    private Button[] faceButtons;
-    private boolean testsVisible = false;
     
     private boolean gpsWaiting = false;
     private int gpsWaitSec = 0;
