@@ -80,7 +80,9 @@ public class MainActivity extends Activity {
     private SyncEngine engine;
     private String currentMac;
     private long startMs;
-
+    private ProgressBar progressBar;
+    private TextView errorText;
+    
     /** Постоянный мост: воркер пробрасывает статусы в UI, даже когда
      *  официальный слушатель движка подменён AutoListener'ом. */
     public static volatile SyncEngine.Listener uiHook;
