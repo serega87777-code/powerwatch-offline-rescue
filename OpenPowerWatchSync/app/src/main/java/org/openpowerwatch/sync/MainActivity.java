@@ -55,6 +55,24 @@ import android.util.TypedValue;
 import android.graphics.Typeface;
 
 public class MainActivity extends Activity {
+    // Объявление переменных для тестовых кнопок (обязательно для работы toggleTests)
+    private Button testButton;
+    private Button backupButton;
+    private Button logButton;
+    private CheckBox cbShowCountdown;
+    private Button testSunset;
+    private Button testSunrise;
+    private Button testError;
+    private Button exportButton;
+    private Button importButton;
+    private Button copyLogButton;
+    private Button testBgVibe;
+    private Button testColor;
+    private Button backupFolderButton;
+    private Button backupNowButton;
+    
+    // Флаг видимости тестовых кнопок
+    private boolean testsVisible = false;
 
     private static final int[][] C = {
         { 0xFFF4F5F7, 0xFFFFFFFF, 0xFFE3E6EA, 0xFF1B1F24, 0xFF66707A, 0xFF1B7F3B, 0xFFB3261E, 0xFFB26A00 },
