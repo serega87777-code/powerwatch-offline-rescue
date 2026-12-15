@@ -999,6 +999,9 @@ public class MainActivity extends Activity {
     private void syncNow() {
         String mac = macInput.getText().toString().trim().toUpperCase(Locale.US);
         if (mac.length() != 17) { fail("Сначала выберите устройство или введите MAC"); return; }
+        
+        showLoading();
+        
         engine.clearQueue();
         engine.queueMac(mac);
         engine.startQueue(false);
