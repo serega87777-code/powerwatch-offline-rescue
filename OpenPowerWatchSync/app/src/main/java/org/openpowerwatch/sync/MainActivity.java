@@ -832,7 +832,19 @@ macInput.setOnLongClickListener(v -> {
     }
 
     private void toggleTests() {
-        testsVisible = !testsVisible;
+    testsVisible = !testsVisible;
+    int newVisibility = testsVisible ? View.VISIBLE : View.GONE;
+
+    if (testButton != null) {
+        testButton.setVisibility(newVisibility);
+    }
+    if (backupButton != null) {
+        backupButton.setVisibility(newVisibility);
+    }
+    if (logButton != null) {
+        logButton.setVisibility(newVisibility);
+    }
+}
         int vis = testsVisible ? View.VISIBLE : View.GONE;
         cbShowCountdown.setVisibility(vis);
         testSunset.setVisibility(vis);
