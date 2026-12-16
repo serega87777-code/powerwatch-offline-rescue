@@ -3,9 +3,12 @@ package org.openpowerwatch.sync;
 import android.app.Activity;
 import android.os.Bundle;
 
+// ВАЖНО: Этот импорт нужен, чтобы сборка видела SyncEngine.Listener
+import org.openpowerwatch.sync.SyncEngine; 
+
 public class MainActivity extends Activity {
 
-    // Эта строка нужна, чтобы AutoSyncWorker мог передавать данные в интерфейс
+    // Статическое поле для связи с Worker'ом
     public static SyncEngine.Listener uiHook;
 
     @Override
