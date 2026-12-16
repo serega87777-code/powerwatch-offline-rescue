@@ -259,59 +259,56 @@ public class AutoSyncWorker extends Worker {
         @Override
 public void onStatus(String s) {
     if (s != null && s.contains("PARTIAL")) {
-        // partialSeen logic remains if needed, but we skip UI listener
+        // partialSeen logic remains if needed
     }
     String prefixed = "[Auto] " + s;
-    
-    // Убрали: SyncEngine.Listener ui = MainActivity.uiHook;
-    // Убрали: boolean delivered = false;
-    
+
     if (prev != null) {
         prev.onStatus(prefixed);
     }
-    // Убрали: if (ui != null && ui != prev) { ui.onStatus(prefixed); delivered = true; }
-    
+
     LogStore.add(app, prefixed);
 }
-        @@Override
+
+@Override
 public void onLog(String s) {
     String prefixed = "[Auto] " + s;
-    
+
     if (prev != null) {
         prev.onLog(prefixed);
     }
-    // Убрали: SyncEngine.Listener ui = MainActivity.uiHook;
-    // Убрали: else if (ui != null) ui.onLog(prefixed);
-    
+
     LogStore.add(app, prefixed);
 }
-        @Override
-public void onSyncResult(boolean ok) {
-    main.post(() -> release(ok));
-    String msg = "[Auto] finished, ok=" + ok;
-    
-    if (prev != null) {
-        prev.onLog(msg);
-    }
-    // Убрали: SyncEngine.Listener ui = MainActivity.uiHook;
-    // Убрали: else if (ui != null) ui.onLog(msg);
-    
-    LogStore.add(app, msg);
-}
-        @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
+
+    @Override
+    public void onSyncResult(boolean ok) {
+        main.post(() -> release(ok));
+        String msg = "[Auto] finished, ok=" + ok;
+
+        if (prev != null) {
+            prev.onLog(msg);
+        }
+
+        LogStore.add(app, msg);
+    } // <--- ЭТА СКОБКА КРИТИЧЕСКИ ВАЖНА: она закрывает метод onSyncResult
+
+    @Override
+    public void onScanFinished(Map<String, BluetoothDevice> found) {
+        // Пустая реализация
     }
 
     private static void setFlag(Context ctx, String key, boolean v) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean(key, v).apply();
     }
+
     private static void setLong(Context ctx, String key, long v) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
-        NotificationManager nm =
-                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        long[] pattern = ok ? PAT_OK : PAT_ERR;
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        long pattern = ok ? PAT_OK : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
 
         String title;
@@ -335,6 +332,8 @@ public void onSyncResult(boolean ok) {
         }
 
         boolean viaSystem = false;
+        // Дальше код метода должен продолжаться...
+    }
         if (nm != null && nm.areNotificationsEnabled()) {
             Notification n;
             if (Build.VERSION.SDK_INT >= 26) {
