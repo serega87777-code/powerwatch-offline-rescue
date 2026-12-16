@@ -273,7 +273,6 @@ public void onStatus(String s) {
     
     LogStore.add(app, prefixed);
 }
-
         @@Override
 public void onLog(String s) {
     String prefixed = "[Auto] " + s;
@@ -286,7 +285,6 @@ public void onLog(String s) {
     
     LogStore.add(app, prefixed);
 }
-
         @Override
 public void onSyncResult(boolean ok) {
     main.post(() -> release(ok));
@@ -300,7 +298,6 @@ public void onSyncResult(boolean ok) {
     
     LogStore.add(app, msg);
 }
-
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
     }
 
