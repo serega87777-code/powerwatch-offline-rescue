@@ -5,10 +5,12 @@ import android.os.Bundle;
 
 public class MainActivity extends Activity {
 
+    // Эта строка нужна, чтобы AutoSyncWorker мог передавать данные в интерфейс
+    public static SyncEngine.Listener uiHook;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Убедитесь, что layout activity_main.xml существует в папке res/layout
         setContentView(R.layout.activity_main);
     }
 }
