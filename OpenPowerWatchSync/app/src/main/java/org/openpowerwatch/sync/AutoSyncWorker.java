@@ -515,8 +515,8 @@ LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомлен
             }
         } catch (Exception ignored) {}
         sLastLiveBase = base;
-        return b.build();
-    }
+                return b.build();
+    } // <--- ДОБАВЬ ЭТУ СТРОКУ ПРЯМО ЗДЕСЬ
 
     /** Цвет полоски сводки: день — от бледно-жёлтой (#F6C95D) к оранжевой (#E65100),
      *  ночь — от голубой (#9FA8DA) к тёмно-синей (#1A237E), плавно по проценту. */
@@ -632,6 +632,10 @@ LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомлен
                     .format(new Date(eventTime)) + "|" + label;
             String last = sp.getString(KEY_LAST_MARK, null);
             if (fingerprint.equals(last)) {
+                }
+            }
+        }
+        }
                 LogStore.add(app, "Вибро-отметка (" + label + "): повтор этого события пропущен");
                 scheduleNextSunAlarm(app);
                 return;
