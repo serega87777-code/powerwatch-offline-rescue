@@ -306,7 +306,7 @@ public void onLog(String s) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
-    public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
+                public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         long pattern = ok ? PAT_OK : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
@@ -332,24 +332,21 @@ public void onLog(String s) {
         }
 
         boolean viaSystem = false;
-        // Дальше код метода должен продолжаться...
-    }
+
         if (nm != null && nm.areNotificationsEnabled()) {
             Notification n;
             if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel(channelId, "Вибро-отметки",
-                        NotificationManager.IMPORTANCE_DEFAULT);
+                NotificationChannel ch = new NotificationChannel(channelId, "Sync Events", NotificationManager.IMPORTANCE_DEFAULT);
                 ch.setSound(null, null);
                 ch.enableVibration(true);
                 ch.setVibrationPattern(pattern);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
+
                 n = new Notification.Builder(ctx, channelId)
                         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                         .setContentTitle(title)
                         .setContentText(text)
-                        .setTimeoutAfter(20000)
-                        .setAutoCancel(true)
                         .build();
             } else {
                 n = new Notification.Builder(ctx)
@@ -360,15 +357,25 @@ public void onLog(String s) {
                         .setAutoCancel(true)
                         .build();
             }
+
+            // ИСПРАВЛЕНО: здесь была ошибка со скобкой!
             nm.notify((int) (System.currentTimeMillis() & 0x7FFFFFFF), n);
-            viaSystem = true;
-            LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомление отправлено — вибрирует система");
+viaSystem = true;
+LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомление отправлено — вибрирует система");
+        
         }
+
+        // ИСПРАВЛЕНО: этот блок теперь точно ВНУТРИ метода, перед закрывающей скобкой
         if (!viaSystem) {
             LogStore.add(ctx, "Вибро-отметка (" + label + "): уведомления запрещены — вибрируем напрямую");
-            if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
+            if (ok) {
+                Vibro.syncPattern(ctx);
+            } else {
+                Vibro.errorPattern(ctx);
+            }
         }
-    }
+    } // <--- ЭТА СКОБКА ЗАКРЫВАЕТ МЕТОД notifyMark. После неё сразу должен идти следующий метод (vibrateByType)
+        
 
     public static void vibrateByType(Context ctx, String type, boolean ok) {
         if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
