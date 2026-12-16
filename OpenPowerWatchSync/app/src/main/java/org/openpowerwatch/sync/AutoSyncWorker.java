@@ -256,32 +256,50 @@ public class AutoSyncWorker extends Worker {
             done.countDown();
         }
 
-        @Override public void onStatus(String s) {
-            if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
-            String prefixed = "[Auto] " + s;
-            SyncEngine.Listener ui = MainActivity.uiHook;
-            boolean delivered = false;
-            if (prev != null) { prev.onStatus(prefixed); delivered = true; }
-            if (ui != null && ui != prev) { ui.onStatus(prefixed); delivered = true; }
-            if (!delivered) LogStore.add(app, prefixed);
-        }
+        @Override
+public void onStatus(String s) {
+    if (s != null && s.contains("PARTIAL")) {
+        // partialSeen logic remains if needed, but we skip UI listener
+    }
+    String prefixed = "[Auto] " + s;
+    
+    // Убрали: SyncEngine.Listener ui = MainActivity.uiHook;
+    // Убрали: boolean delivered = false;
+    
+    if (prev != null) {
+        prev.onStatus(prefixed);
+    }
+    // Убрали: if (ui != null && ui != prev) { ui.onStatus(prefixed); delivered = true; }
+    
+    LogStore.add(app, prefixed);
+}
 
-        @Override public void onLog(String s) {
-            String prefixed = "[Auto] " + s;
-            SyncEngine.Listener ui = MainActivity.uiHook;
-            if (prev != null) prev.onLog(prefixed);
-            else if (ui != null) ui.onLog(prefixed);
-            else LogStore.add(app, prefixed);
-        }
+        @@Override
+public void onLog(String s) {
+    String prefixed = "[Auto] " + s;
+    
+    if (prev != null) {
+        prev.onLog(prefixed);
+    }
+    // Убрали: SyncEngine.Listener ui = MainActivity.uiHook;
+    // Убрали: else if (ui != null) ui.onLog(prefixed);
+    
+    LogStore.add(app, prefixed);
+}
 
-        @Override public void onSyncResult(boolean ok) {
-            main.post(() -> release(ok));
-            String msg = "[Auto] finished, ok=" + ok;
-            SyncEngine.Listener ui = MainActivity.uiHook;
-            if (prev != null) prev.onLog(msg);
-            else if (ui != null) ui.onLog(msg);
-            else LogStore.add(app, msg);
-        }
+        @Override
+public void onSyncResult(boolean ok) {
+    main.post(() -> release(ok));
+    String msg = "[Auto] finished, ok=" + ok;
+    
+    if (prev != null) {
+        prev.onLog(msg);
+    }
+    // Убрали: SyncEngine.Listener ui = MainActivity.uiHook;
+    // Убрали: else if (ui != null) ui.onLog(msg);
+    
+    LogStore.add(app, msg);
+}
 
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) { }
     }
