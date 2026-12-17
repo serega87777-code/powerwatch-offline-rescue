@@ -111,7 +111,7 @@ private boolean lastOk;
             
             if (vibeOn) {
                 LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
-                SyncEngine.get(app).queueVibe(new byte {(byte)0x84, (byte)0x40});
+                SyncEngine.get(app).queueVibe(new byte[]{(byte)0x84, (byte)0x40});
                 Result r = syncAll();
                 scheduleNextSunSync(app);
                 return r;
@@ -538,7 +538,7 @@ private boolean lastOk;
                     LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
                 } else {
                     LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
-                    SyncEngine.get(app).queueVibe(new byte {(byte)0x84, (byte)0x40});
+                    SyncEngine.get(app).queueVibe(new byte[]{(byte)0x84, (byte)0x40});
                     notifyMark(app, label, true, eventTime);
                 }
             } else {
