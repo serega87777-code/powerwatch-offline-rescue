@@ -59,9 +59,9 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
     private static final int LIVE_NOTIF_ID = 4242;
-    private static final long PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
-private static final long PAT_ERR = {0, 75, 120, 75, 120, 75};
-private final boolean partialSeen = {false};
+    private static final[]long PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
+private static final[]long PAT_ERR = {0, 75, 120, 75, 120, 75};
+private boolean partialSeen = false;
 private boolean lastOk;
     
     public AutoSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
@@ -183,7 +183,7 @@ private boolean lastOk;
         LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
 
         final CountDownLatch latch = new CountDownLatch(1);
-        final boolean anyOk = {false};
+        boolean anyOk = false
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
             final SyncEngine engine = SyncEngine.get(app);
@@ -299,7 +299,7 @@ private boolean lastOk;
 
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        long pattern = ok ? PAT_OK : PAT_ERR;
+        long[]pattern = ok ? PAT_OK : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
 
         String title;
