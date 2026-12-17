@@ -59,8 +59,8 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
     private static final int LIVE_NOTIF_ID = 4242;
-    private static final[]long PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
-private static final[]long PAT_ERR = {0, 75, 120, 75, 120, 75};
+    private static final long[] PAT_OK = {0, 600, 250, 150, 150, 250, 250, 600};
+private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 private boolean partialSeen = false;
 private boolean lastOk;
     
@@ -183,7 +183,7 @@ private boolean lastOk;
         LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
 
         final CountDownLatch latch = new CountDownLatch(1);
-        boolean anyOk = false
+        boolean anyOk = false;
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
             final SyncEngine engine = SyncEngine.get(app);
