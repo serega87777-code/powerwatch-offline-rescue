@@ -229,8 +229,8 @@ private boolean lastOk;
         private final SyncEngine.Listener prev;
         private final Context app;
         private final CountDownLatch done;
-        private final boolean anyOk;
-        private final boolean partialSeen;
+        232  private boolean anyOk;
+        233  private boolean partialSeen;
         private final Handler main = new Handler(Looper.getMainLooper());
         private boolean released = false;
 
