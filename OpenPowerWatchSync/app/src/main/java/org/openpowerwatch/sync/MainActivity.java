@@ -488,22 +488,34 @@ public class MainActivity extends Activity {
 
         Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
         syncAllButton.setOnClickListener(v -> syncAll());
-        root.addView(syncAllButton);
-        Button syncF056 = styledButton("Синк F0:56", btn, text);
+        LinearLayout syncRow = new LinearLayout(this);
+syncRow.setOrientation(LinearLayout.HORIZONTAL);
+
+LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+third.setMargins(dp(2), dp(2), dp(2), dp(2));
+
+Button syncF056 = styledButton("Синк F0:56", btn, text);
+syncF056.setLayoutParams(third);
 syncF056.setOnClickListener(v -> {
     engine.clearQueue();
     engine.queueMac("0C:F3:EE:00:F0:56");
     engine.startQueue(false);
 });
-root.addView(syncF056);
+syncRow.addView(syncF056);
 
 Button syncCC04 = styledButton("Синк CC:04", btn, text);
+syncCC04.setLayoutParams(third);
 syncCC04.setOnClickListener(v -> {
     engine.clearQueue();
     engine.queueMac("0C:F3:EE:20:CC:04");
     engine.startQueue(false);
 });
-root.addView(syncCC04);
+syncRow.addView(syncCC04);
+
+syncAllButton.setLayoutParams(third);
+syncRow.addView(syncAllButton);
+
+root.addView(syncRow);
 
                 Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
         gpsButton.setOnClickListener(v -> {
