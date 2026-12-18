@@ -337,11 +337,6 @@ public class SyncEngine {
         try { gatt = device.connectGatt(context, false, gattCb); } catch (Exception e) { failCurrent("connectGatt failed: " + e.getMessage()); }
     }
 
-    private void failCurrent(String why) {
-        handler.post(() -> {
-            if (macDone) return;
-            macDone = true;
-            cancelWatchdog();
             private void failCurrent(String why) {
     handler.post(() -> {
         if (macDone) return;
