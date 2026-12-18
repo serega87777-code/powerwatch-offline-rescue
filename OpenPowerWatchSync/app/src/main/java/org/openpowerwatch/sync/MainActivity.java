@@ -526,28 +526,36 @@ public class MainActivity extends Activity {
         root.addView(gpsButton);
 
         TextView faceTitle = new TextView(this);
-        faceTitle.setText("Циферблат часов:");
-        faceTitle.setTextSize(15);
-        faceTitle.setTextColor(text);
-        root.addView(faceTitle);
+faceTitle.setText("Циферблаты часов ▸");
+faceTitle.setTextSize(15);
+faceTitle.setTextColor(text);
+faceTitle.setPadding(0, dp(12), 0, dp(12));
+root.addView(faceTitle);
 
-        faceButtons = new Button[3];
-        for (int i = 0; i < 3; i++) {
-            final int idx = i;
-            faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
-            faceButtons[i].setOnClickListener(v -> {
-                getPrefs().edit().putInt("face_index", idx).apply();
-                refreshFaceButtons();
-                log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
-            });
-            root.addView(faceButtons[i]);
-        }
+LinearLayout faceContainer = new LinearLayout(this);
+faceContainer.setOrientation(LinearLayout.VERTICAL);
+faceContainer.setVisibility(View.GONE);
+root.addView(faceContainer);
+
+faceButtons = new Button[3];
+for (int i = 0; i < 3; i++) {
+    final int idx = i;
+    faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
+    faceButtons[i].setOnClickListener(v -> {
+        getPrefs().edit().putInt("face_index", idx).apply();
         refreshFaceButtons();
+        log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
+    });
+    faceContainer.addView(faceButtons[i]);
+}
+refreshFaceButtons();
 
-        Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
-        assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
-        root.addView(assignFaceButton);
+Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
+assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
+faceContainer.addView(assignFaceButton);
 
+faceTitle.setOnClickListener(v ->
+    faceContainer.setVisibility(faceContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
             if (SyncEngine.savedMacs(this).isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
