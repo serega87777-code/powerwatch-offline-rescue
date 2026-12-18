@@ -347,7 +347,18 @@ public class SyncEngine {
             emitLog("FAIL " + currentMac + ": " + why);
             vibrate(150, 2);
             closeGatt();
-            handler.postDelayed(this::processNext, 5000);
+
+// Повтор для CC:04: одна дополнительная попытка
+if (currentMac != null
+        && currentMac.equalsIgnoreCase("0C:F3:EE:20:CC:04")
+        && serviceRetries == 0) {
+    serviceRetries = 1;
+    emitLog("RETRY CC:04 через 2 сек...");
+    handler.postDelayed(() -> { macDone = false; connectAgain(); }, 2000);
+    return;
+}
+
+handler.postDelayed(this::processNext, 5000);
         });
     }
 
