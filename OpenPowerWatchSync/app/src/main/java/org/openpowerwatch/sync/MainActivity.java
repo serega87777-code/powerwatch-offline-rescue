@@ -816,22 +816,12 @@ outer.addView(root);
     }
 
     private void toggleTests() {
-        testsVisible = !testsVisible;
-        int vis = testsVisible ? View.VISIBLE : View.GONE;
-        cbShowCountdown.setVisibility(vis);
-        testSunset.setVisibility(vis);
-        testSunrise.setVisibility(vis);
-        testError.setVisibility(vis);
-        exportButton.setVisibility(vis);
-        importButton.setVisibility(vis);
-        copyLogButton.setVisibility(vis);
-        testBgVibe.setVisibility(vis);
-        testColor.setVisibility(vis);
-        backupFolderButton.setVisibility(vis);
-        backupNowButton.setVisibility(vis);
-        log(testsVisible
-                ? "Доп. кнопки показаны (тесты + бэкап + журнал)"
-                : "Доп. кнопки скрыты (тесты + бэкап + журнал)");
+    testsVisible = !testsVisible;
+    int vis = testsVisible ? View.VISIBLE : View.GONE;
+    cbShowCountdown.setVisibility(vis);
+    log(testsVisible
+            ? "Галочка отсчёта показана"
+            : "Галочка отсчёта скрыта");
     }
 
     private void exportSettings() {
