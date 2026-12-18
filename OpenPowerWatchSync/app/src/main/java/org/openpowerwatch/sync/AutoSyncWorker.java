@@ -436,10 +436,7 @@ if (!show) {
         String base = sb.toString();
 
         // Короткий заголовок капсулы: ближайшее событие одним словом.
-        String title;
-        if (sunrise != -1 && sunset != -1) title = (sunrise < sunset) ? "Восход" : "Закат";
-        else if (sunrise != -1) title = "Восход";
-        else title = "Закат";
+        String title = "";
 
         // Отсчёт до ближайшего события.
         long nearest = (sunrise != -1 && sunset != -1) ? Math.min(sunrise, sunset)
