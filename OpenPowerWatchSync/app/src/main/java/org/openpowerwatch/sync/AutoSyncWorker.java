@@ -383,6 +383,15 @@ public class AutoSyncWorker extends Worker {
         publishSunLive(ctx);
     }
     public static void publishSunLive(Context ctx) {
+        boolean show = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        .getBoolean("show_countdown", true);
+if (!show) {
+    try {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.cancel(LIVE_NOTIF_ID);
+    } catch (Exception ignored) {}
+    return;
+}
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null || !nm.areNotificationsEnabled()) return;
