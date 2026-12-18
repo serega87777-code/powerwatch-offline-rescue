@@ -462,6 +462,8 @@ public class AutoSyncWorker extends Worker {
         // Вторая строка: отсчёт и процент.
         String line2 = in.toString();
         if (pct >= 0) line2 += " · " + (day ? "день" : "ночь") + " " + pct + "%";
+        String w = Weather.cached(ctx);
+if (w != null && !w.isEmpty()) line2 += " · " + w;
         String full = base + "\n" + line2;
 
         Notification.Builder b;
