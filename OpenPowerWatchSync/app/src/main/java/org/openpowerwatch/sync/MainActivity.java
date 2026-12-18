@@ -631,42 +631,52 @@ faceTitle.setOnClickListener(v ->
         });
         root.addView(dndBox);
 
-        exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
-        exportButton.setOnClickListener(v -> exportSettings());
-        exportButton.setVisibility(View.GONE);
-        root.addView(exportButton);
+        TextView backupHeader = new TextView(this);
+backupHeader.setText("Бэкап и журнал ▸");
+backupHeader.setTextSize(15);
+backupHeader.setTextColor(text);
+backupHeader.setPadding(0, dp(12), 0, dp(12));
+root.addView(backupHeader);
 
-        importButton = styledButton("Импорт настроек (восстановить)", btn, text);
-        importButton.setOnClickListener(v -> importSettings());
-        importButton.setVisibility(View.GONE);
-        root.addView(importButton);
+LinearLayout backupContainer = new LinearLayout(this);
+backupContainer.setOrientation(LinearLayout.VERTICAL);
+backupContainer.setVisibility(View.GONE);
+root.addView(backupContainer);
 
-        copyLogButton = styledButton("Скопировать журнал", btn, text);
-        copyLogButton.setTextSize(13);
-        copyLogButton.setOnClickListener(v -> copyLog());
-        copyLogButton.setVisibility(View.GONE);
-        root.addView(copyLogButton);
+exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
+exportButton.setOnClickListener(v -> exportSettings());
+backupContainer.addView(exportButton);
 
-        backupFolderButton = styledButton("Папка бэкапа", btn, text);
-        backupFolderButton.setOnClickListener(v -> {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            try {
-                startActivityForResult(intent, REQ_FOLDER);
-            } catch (Exception e) {
-                fail("Не удалось открыть выбор папки: " + e.getMessage());
-            }
-        });
-        backupFolderButton.setVisibility(View.GONE);
-        root.addView(backupFolderButton);
+importButton = styledButton("Импорт настроек (восстановить)", btn, text);
+importButton.setOnClickListener(v -> importSettings());
+backupContainer.addView(importButton);
 
-        backupNowButton = styledButton("Бэкап сейчас", btn, text);
-        backupNowButton.setOnClickListener(v -> {
-            String r = Backup.runNow(this);
-            log(r);
-            setStatus(r);
-        });
-        backupNowButton.setVisibility(View.GONE);
-        root.addView(backupNowButton);
+copyLogButton = styledButton("Скопировать журнал", btn, text);
+copyLogButton.setTextSize(13);
+copyLogButton.setOnClickListener(v -> copyLog());
+backupContainer.addView(copyLogButton);
+
+backupFolderButton = styledButton("Папка бэкапа", btn, text);
+backupFolderButton.setOnClickListener(v -> {
+    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+    try {
+        startActivityForResult(intent, REQ_FOLDER);
+    } catch (Exception e) {
+        fail("Не удалось открыть выбор папки: " + e.getMessage());
+    }
+});
+backupContainer.addView(backupFolderButton);
+
+backupNowButton = styledButton("Бэкап сейчас", btn, text);
+backupNowButton.setOnClickListener(v -> {
+    String r = Backup.runNow(this);
+    log(r);
+    setStatus(r);
+});
+backupContainer.addView(backupNowButton);
+
+backupHeader.setOnClickListener(v ->
+    backupContainer.setVisibility(backupContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
 
         status = new TextView(this);
         status.setTextSize(18);
