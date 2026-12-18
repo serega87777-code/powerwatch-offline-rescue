@@ -695,35 +695,46 @@ backupHeader.setOnClickListener(v ->
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
-        testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
-        testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
-        testSunset.setVisibility(View.GONE);
-        root.addView(testSunset);
+        TextView testHeader = new TextView(this);
+testHeader.setText("Тесты вибро ▸");
+testHeader.setTextSize(15);
+testHeader.setTextColor(text);
+testHeader.setPadding(0, dp(12), 0, dp(12));
+root.addView(testHeader);
 
-        testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
-        testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
-        testSunrise.setVisibility(View.GONE);
-        root.addView(testSunrise);
+LinearLayout testContainer = new LinearLayout(this);
+testContainer.setOrientation(LinearLayout.VERTICAL);
+testContainer.setVisibility(View.GONE);
+root.addView(testContainer);
 
-        testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
-        testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
-        testError.setVisibility(View.GONE);
-        root.addView(testError);
+testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
+testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
+testContainer.addView(testSunset);
 
-        testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
-        testBgVibe.setOnClickListener(v -> {
-            Vibro.syncPattern(this);
-            AutoSyncWorker.testBackgroundVibe(this);
-        });
-        testBgVibe.setVisibility(View.GONE);
-        root.addView(testBgVibe);
+testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
+testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
+testContainer.addView(testSunrise);
 
-        ScrollView outer = new ScrollView(this);
-        outer.addView(root);
-        testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
-        testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
-        testColor.setVisibility(View.GONE);
-        root.addView(testColor);
+testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
+testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+testContainer.addView(testError);
+
+testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
+testBgVibe.setOnClickListener(v -> {
+    Vibro.syncPattern(this);
+    AutoSyncWorker.testBackgroundVibe(this);
+});
+testContainer.addView(testBgVibe);
+
+testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
+testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
+testContainer.addView(testColor);
+
+testHeader.setOnClickListener(v ->
+    testContainer.setVisibility(testContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+
+ScrollView outer = new ScrollView(this);
+outer.addView(root);
         setContentView(outer);
 
         if (Build.VERSION.SDK_INT >= 21) {
