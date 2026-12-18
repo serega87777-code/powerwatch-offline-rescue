@@ -322,7 +322,7 @@ public class SyncEngine {
         emitStatus("Connecting " + mac + " ...");
         emitLog("Connecting to " + mac + " ...");
         watchdog = () -> { if (!macDone) failCurrent("Timeout: " + mac); };
-        handler.postDelayed(watchdog, 60000);
+        handler.postDelayed(watchdog, 15000);
         try { gatt = device.connectGatt(context, false, gattCb); } catch (Exception e) { failCurrent("connectGatt failed: " + e.getMessage()); }
     }
 
