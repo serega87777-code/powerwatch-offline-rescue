@@ -342,23 +342,28 @@ public class SyncEngine {
             if (macDone) return;
             macDone = true;
             cancelWatchdog();
-            failCount++;
-            emitStatus("ERROR: " + why);
-            emitLog("FAIL " + currentMac + ": " + why);
-            vibrate(150, 2);
-            closeGatt();
+            private void failCurrent(String why) {
+    handler.post(() -> {
+        if (macDone) return;
+        macDone = true;
+        cancelWatchdog();
+        vibrate(150, 2);
+        closeGatt();
 
-// Повтор для CC:04: одна дополнительная попытка
-if (currentMac != null
-        && currentMac.equalsIgnoreCase("0C:F3:EE:20:CC:04")
-        && serviceRetries == 0) {
-    serviceRetries = 1;
-    emitLog("RETRY CC:04 через 2 сек...");
-    handler.postDelayed(() -> { macDone = false; connectAgain(); }, 2000);
-    return;
-}
+        // Повтор для CC:04: одна дополнительная попытка
+        if (currentMac != null
+                && currentMac.equalsIgnoreCase("0C:F3:EE:20:CC:04")
+                && serviceRetries == 0) {
+            serviceRetries = 1;
+            emitLog("RETRY CC:04 через 2 сек...");
+            handler.postDelayed(() -> { macDone = false; connectAgain(); }, 2000);
+            return;
+        }
 
-handler.postDelayed(this::processNext, 5000);
+        failCount++;
+        emitStatus("ERROR: " + why);
+        emitLog("FAIL " + currentMac + ": " + why);
+        handler.postDelayed(this::processNext, 5000);
         });
     }
 
