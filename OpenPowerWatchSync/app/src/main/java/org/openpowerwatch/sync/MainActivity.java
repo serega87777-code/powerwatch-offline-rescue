@@ -245,12 +245,12 @@ public class MainActivity extends Activity {
         String prev = readCrash(this);
         if (prev != null) {
             log("ПРЕДЫДУЩЕЕ ПАДЕНИЕ:\n" + prev);
+            SyncEngine.clearLastCrash(this);
         }
 
         requestNeededPermissions();
         setStatus("Готово");
-        log("Старт: интерфейс готов за " + (SystemClock.elapsedRealtime() - startMs) + " мс"
-                + (SystemClock.elapsedRealtime() - startMs > 3000 ? " — медленно, стоит разобраться" : ""));
+        log("Старт: интерфейс готов за " + (SystemClock.elapsedRealtime() - startMs) + " мс");
         if (getPrefs().getBoolean("autosync", false)) {
             AutoSyncWorker.schedule(this, 12);
         }
