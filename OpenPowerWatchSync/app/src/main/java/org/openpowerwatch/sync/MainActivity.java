@@ -486,7 +486,7 @@ public class MainActivity extends Activity {
         syncButton.setOnClickListener(v -> syncNow());
         root.addView(syncButton);
 
-        Button syncAllButton = styledButton("Синхронизировать все часы", btn, text);
+        Button syncAllButton = styledButton("Синк все", btn, text);
         syncAllButton.setOnClickListener(v -> syncAll());
         LinearLayout syncRow = new LinearLayout(this);
 syncRow.setOrientation(LinearLayout.HORIZONTAL);
