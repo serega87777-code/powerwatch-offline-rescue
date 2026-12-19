@@ -302,7 +302,7 @@ public class AutoSyncWorker extends Worker {
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        long[] pattern = ok ? PAT_OK : PAT_ERR;
+        long[] pattern = ok ? SYNC_PATTERN : PAT_ERR;
         String channelId = ok ? CH_OK : CH_ERR;
 
         String title;
