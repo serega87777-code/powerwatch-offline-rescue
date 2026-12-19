@@ -572,7 +572,9 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
                 .setInputData(data)
                 .build();
         WorkManager.getInstance(context).enqueueUniqueWork(
-                BG_TEST_WORK_NAME, ExistingWorkPolicy.REPLACE, request);
+        BG_TEST_WORK_NAME,
+        ExistingWorkPolicy.KEEP,
+        request);
         LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
     }
 
