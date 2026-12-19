@@ -17,18 +17,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Автобэкап раз в сутки: настройки, режимы часов, координаты, логи — в один JSON.
- * Рядом с бэкапом сохраняется снимок журнала за последние 24 часа (txt).
- * Пишет в выбранную пользователем папку (SAF: телефон или флешка OTG).
- * Если папка недоступна — пишет на телефон И дублирует в общую папку Download
- * (копия переживает удаление приложения). При восстановлении папки накопленное
- * досылается, дубли из Download подчищаются.
- */
 public final class Backup {
 
     private static final String PREFS = "backup";
@@ -36,14 +30,11 @@ public final class Backup {
     private static final String KEY_FOLDER = "saf_folder";
     private static final String KEY_MISSED = "missed_count";
 
-    /** Минимальный интервал между бэкапами (с запасом: 20 часов). */
     private static final long MIN_INTERVAL_MS = 20L * 60 * 60 * 1000;
-    /** Файлы больше этого размера в бэкап не вкладываем. */
     private static final long MAX_INLINE_FILE = 1024L * 1024;
 
     private Backup() {}
 
-    /** Вызывать после успешного синка. Делает бэкап не чаще раза в сутки. */
     public static String dailyCheck(Context ctx) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
@@ -51,10 +42,8 @@ public final class Backup {
         return run(ctx);
     }
 
-    /** Принудительный бэкап (для кнопки). */
     public static String runNow(Context ctx) { return run(ctx); }
 
-    /** Сохраняет выбранную папку (SAF). Вызывается из MainActivity. */
     public static void saveFolder(Context ctx, Uri folder) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_FOLDER, folder.toString()).apply();
@@ -72,7 +61,6 @@ public final class Backup {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_MISSED, 0);
     }
 
-    /** Собирает данные и пишет JSON. Возвращает короткий отчёт для журнала. */
     private static String run(Context ctx) {
         try {
             JSONObject root = new JSONObject();
@@ -80,7 +68,6 @@ public final class Backup {
             root.put("created", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
             root.put("version", 1);
 
-            // 1. Все SharedPreferences: настройки, режимы часов, координаты, сам бэкап
             JSONArray prefsArr = new JSONArray();
             File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
             File[] pf = prefsDir.listFiles();
@@ -95,7 +82,6 @@ public final class Backup {
             }
             root.put("preferences", prefsArr);
 
-            // 2. Файлы приложения: инвентарь целиком + содержимое логов до 1 МБ
             JSONArray filesArr = new JSONArray();
             File[] files = ctx.getFilesDir().listFiles();
             if (files != null) {
@@ -117,7 +103,6 @@ public final class Backup {
             byte[] data = root.toString(2).getBytes(StandardCharsets.UTF_8);
             String kb = String.format(Locale.US, "%.0f КБ", data.length / 1024.0);
 
-            // 4. Снимок журнала за 24 часа — отдельным txt рядом с бэкапом
             String logReport;
             try {
                 List<String> lines = LogStore.last24h(ctx);
@@ -131,7 +116,6 @@ public final class Backup {
                 logReport = "логи: не удалось сохранить";
             }
 
-            // 3. Запись: сначала в выбранную папку, при неудаче — на телефон + Download
             boolean toSaf = false;
             String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .getString(KEY_FOLDER, null);
@@ -156,10 +140,10 @@ public final class Backup {
             }
 
             if (toSaf) {
-                // Досылаем всё, что накопилось «не слившимся»
                 long missed = missedCount(ctx);
                 if (missed > 0) flushPending(ctx);
                 markDone(ctx, 0);
+                pruneOld(ctx, 3);
                 return "Бэкап: " + fileName + " (" + kb + ") — записан в папку"
                         + (missed > 0 ? ", дослано пропущенных: " + missed : "")
                         + " | " + logReport;
@@ -171,6 +155,7 @@ public final class Backup {
                 boolean pub = savePublicCopy(ctx, fileName, data, "application/json");
                 long missed = missedCount(ctx) + 1;
                 markDone(ctx, missed);
+                pruneOld(ctx, 3);
                 return "Бэкап: " + fileName + " (" + kb + ") — не слилось ("
                         + missed + " подряд), сохранено на телефоне"
                         + (pub ? ", копия в Download" : "")
@@ -181,7 +166,6 @@ public final class Backup {
         }
     }
 
-    /** Пишет файл-снимок: сначала в SAF-папку, при неудаче — на телефон + Download. */
     private static String saveSnapshot(Context ctx, String fileName, byte[] data, String kb) {
         if (data.length <= 1) return "логи пусты — снимок не нужен";
         String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -217,7 +201,6 @@ public final class Backup {
         }
     }
 
-    /** Копия файла в общую папку Download — переживает удаление приложения. */
     private static boolean savePublicCopy(Context ctx, String fileName, byte[] data, String mime) {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -233,8 +216,6 @@ public final class Backup {
                 os.close();
                 return true;
             } else {
-                // Старый Android: пишем в публичный Download напрямую.
-                // Нужно разрешение WRITE_EXTERNAL_STORAGE — если его нет, тихо пропускаем.
                 File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                 if (!dir.exists()) dir.mkdirs();
                 File f = new File(dir, fileName);
@@ -248,7 +229,6 @@ public final class Backup {
         }
     }
 
-    /** Удаляет дубликат из Download (созданный этим же приложением). */
     private static void deletePublicCopy(Context ctx, String fileName) {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -274,7 +254,6 @@ public final class Backup {
         }
     }
 
-    /** Переписывает накопленные локальные бэкапы в выбранную папку. */
     private static void flushPending(Context ctx) {
         try {
             File[] pending = localDir(ctx).listFiles();
@@ -298,7 +277,6 @@ public final class Backup {
                     in.close();
                     os.close();
                     f.delete();
-                    // Дослали — дубликат из Download больше не нужен
                     deletePublicCopy(ctx, f.getName());
                 } catch (Exception ignored) {
                 }
@@ -333,5 +311,54 @@ public final class Backup {
             return "";
         }
     }
+
+    private static void pruneOld(Context ctx, int keep) {
+        try {
+            String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_FOLDER, null);
+            if (folder == null) return;
+            Uri dir = Uri.parse(folder);
+            Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                    dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
+            android.database.Cursor c = ctx.getContentResolver().query(
+                    android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+                            docUri, android.provider.DocumentsContract.getTreeDocumentId(dir)),
+                    new String[] {
+                            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                    }, null, null, null);
+            if (c == null) return;
+            List<String[]> backups = new ArrayList<>();
+            List<String[]> logs = new ArrayList<>();
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                String name = c.getString(1);
+                if (name == null) continue;
+                if (name.startsWith("openpw_backup_") && name.endsWith(".json")) {
+                    backups.add(new String[]{id, name});
+                } else if (name.startsWith("openpw_logs_") && name.endsWith(".txt")) {
+                    logs.add(new String[]{id, name});
+                }
             }
-                                  
+            c.close();
+            pruneList(ctx, backups, keep);
+            pruneList(ctx, logs, keep);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void pruneList(Context ctx, List<String[]> list, int keep) {
+        if (list.size() <= keep) return;
+        Collections.sort(list, (a, b) -> b[1].compareTo(a[1]));
+        for (int i = keep; i < list.size(); i++) {
+            try {
+                Uri folder = Uri.parse(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getString(KEY_FOLDER, null));
+                Uri doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        folder, list.get(i)[0]);
+                ctx.getContentResolver().delete(doc, null, null);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+}
