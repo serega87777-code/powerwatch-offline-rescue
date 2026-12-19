@@ -36,14 +36,22 @@ public final class Vibro {
         return (v != null && v.hasVibrator()) ? v : null;
     }
 
-    /** «Сердцебиение» (два удара + пауза, 10 циклов ≈ 10 сек). */
+    /** «Сердцебиение» (два удара + пауза, 10 циклов ≈ 10 сек), амплитуда 255 (максимум). */
     public static void syncPattern(Context ctx) {
         Vibrator v = vibrator(ctx);
         if (v == null) {
             LogStore.add(ctx, "Вибро: вибратор недоступен");
             return;
         }
-        v.vibrate(VibrationEffect.createWaveform(SYNC_PATTERN, -1));
+        try {
+            int[] amps = new int[SYNC_PATTERN.length];
+            for (int i = 0; i < SYNC_PATTERN.length; i++) {
+                amps[i] = (i % 2 == 1) ? 255 : 0;
+            }
+            v.vibrate(VibrationEffect.createWaveform(SYNC_PATTERN, amps, -1));
+        } catch (Exception e) {
+            v.vibrate(VibrationEffect.createWaveform(SYNC_PATTERN, -1));
+        }
         LogStore.add(ctx, "Вибро: паттерн запущен");
     }
 
