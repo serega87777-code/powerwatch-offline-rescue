@@ -617,7 +617,7 @@ public class SyncEngine {
                     queryLeft--;
                     emitStatus("BATT PROBE: осталось " + queryLeft);
                 }
-                emitLog(queriesSent && pendingWrites.isEmpty() ? "Query pause " + PAUSE_MS + " ms" : "Pause " + PAUSE_MS + " ms");
+                // emitLog(queriesSent && pendingWrites.isEmpty() ? "Query pause " + PAUSE_MS + " ms" : "Pause " + PAUSE_MS + " ms");
                 handler.postDelayed(this::drainNext, PAUSE_MS);
                 return;
             }
@@ -626,7 +626,7 @@ public class SyncEngine {
         byte[] chunk = pendingChunks.remove(0);
         writeChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
         writeChar.setValue(chunk);
-        emitLog("Write chunk: " + hex(chunk));
+        // emitLog("Write chunk: " + hex(chunk));
         emitStatus("Syncing " + currentMac + " — осталось кадров " + (pendingWrites.size() + pendingChunks.size()));
         writeInProgress = true;
         boolean ok = gatt.writeCharacteristic(writeChar);
