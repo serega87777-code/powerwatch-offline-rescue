@@ -365,9 +365,10 @@ public final class Backup {
                         .getString(KEY_FOLDER, null));
                 Uri doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                         folder, list.get(i)[0]);
-                ctx.getContentResolver().delete(doc, null, null);
+                android.provider.DocumentsContract.deleteDocument(ctx.getContentResolver(), doc);
                 removed++;
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                LogStore.add(ctx, "pruneOld delete error: " + e.getClass().getSimpleName());
             }
         }
         return removed;
