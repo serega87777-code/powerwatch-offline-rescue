@@ -256,29 +256,6 @@ public class MainActivity extends Activity {
         }
         uiTick.post(tickRunner);
 
-        cbShowCountdown = new CheckBox(this);
-        cbShowCountdown.setText("Показывать отсчет в шторке");
-        cbShowCountdown.setPadding(0, 16, 0, 16);
-        cbShowCountdown.setTextColor(C[palette()][TEXT]);
-        cbShowCountdown.setVisibility(View.VISIBLE);
-
-        boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
-                .getBoolean("show_countdown", true);
-        cbShowCountdown.setChecked(showCountdown);
-
-        android.view.ViewGroup rootLayout = (android.view.ViewGroup) findViewById(android.R.id.content);
-        if (rootLayout != null && rootLayout.getChildCount() > 0) {
-            android.view.ViewGroup mainView = (android.view.ViewGroup) rootLayout.getChildAt(0);
-            if (mainView instanceof android.widget.LinearLayout) {
-                ((android.widget.LinearLayout) mainView).addView(cbShowCountdown);
-            } else if (mainView instanceof android.widget.ScrollView) {
-                android.widget.ScrollView sv = (android.widget.ScrollView) mainView;
-                if (sv.getChildCount() > 0 && sv.getChildAt(0) instanceof android.widget.LinearLayout) {
-                    ((android.widget.LinearLayout) sv.getChildAt(0)).addView(cbShowCountdown);
-                }
-            }
-        }
-
         cbShowCountdown.setOnCheckedChangeListener((buttonView, isChecked) -> {
             android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
             if (isChecked) {
@@ -657,6 +634,15 @@ faceTitle.setOnClickListener(v ->
                    : "Уважение Не беспокоить выключено");
         });
         root.addView(dndBox);
+        cbShowCountdown = new CheckBox(this);
+cbShowCountdown.setText("Показывать отсчет в шторке");
+cbShowCountdown.setPadding(0, 16, 0, 16);
+cbShowCountdown.setTextColor(C[palette()][TEXT]);
+cbShowCountdown.setVisibility(View.VISIBLE);
+boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
+        .getBoolean("show_countdown", true);
+cbShowCountdown.setChecked(showCountdown);
+root.addView(cbShowCountdown);
         TextView testHeader = new TextView(this);
 testHeader.setText("Тесты вибро ▸");
 testHeader.setTextSize(15);
