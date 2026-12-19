@@ -6,14 +6,15 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 
-/** Паттерн вибрации: сердцебиение (два удара + пауза, 3 цикла ≈ 3 сек). */
+/** Паттерн вибрации: сердцебиение (два удара + пауза, 5 циклов ≈ 5 сек). */
 public final class Vibro {
 
-    // createWaveform: чётные индексы — вибрация (0 = сразу старт), нечётные — паузы
     private static final long[] SYNC_PATTERN = {
             0L, 100L, 200L, 100L, 600L,   // цикл 1
             100L, 200L, 100L, 600L,       // цикл 2
-            100L, 200L, 100L, 600L        // цикл 3
+            100L, 200L, 100L, 600L,       // цикл 3
+            100L, 200L, 100L, 600L,       // цикл 4
+            100L, 200L, 100L, 600L        // цикл 5
     };
 
     private Vibro() {}
@@ -30,7 +31,7 @@ public final class Vibro {
         return (v != null && v.hasVibrator()) ? v : null;
     }
 
-    /** «Сердцебиение» (два удара + пауза, 3 цикла ≈ 3 сек). */
+    /** «Сердцебиение» (два удара + пауза, 5 циклов ≈ 5 сек). */
     public static void syncPattern(Context ctx) {
         Vibrator v = vibrator(ctx);
         if (v == null) {
