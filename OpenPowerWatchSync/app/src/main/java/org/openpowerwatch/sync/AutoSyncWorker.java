@@ -52,7 +52,7 @@ public class AutoSyncWorker extends Worker {
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
     private static final int LIVE_NOTIF_ID = 4242;
-    private static final long[] PAT_OK = {0, 600, 250, 150, 250, 150, 250, 600};
+    private static final long[] PAT_OK = {0, 100, 200, 100, 600, 100, 200, 100, 600, 100, 200, 100, 600};
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
     private boolean lastOk;
