@@ -316,7 +316,10 @@ public final class Backup {
         try {
             String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .getString(KEY_FOLDER, null);
-            if (folder == null) return;
+            if (folder == null) {
+                LogStore.add(ctx, "pruneOld: папка не выбрана");
+                return;
+            }
             Uri dir = Uri.parse(folder);
             Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                     dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
@@ -327,7 +330,10 @@ public final class Backup {
                             android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                             android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME
                     }, null, null, null);
-            if (c == null) return;
+            if (c == null) {
+                LogStore.add(ctx, "pruneOld: курсор null");
+                return;
+            }
             List<String[]> backups = new ArrayList<>();
             List<String[]> logs = new ArrayList<>();
             while (c.moveToNext()) {
@@ -341,15 +347,18 @@ public final class Backup {
                 }
             }
             c.close();
-            pruneList(ctx, backups, keep);
-            pruneList(ctx, logs, keep);
-        } catch (Exception ignored) {
+            LogStore.add(ctx, "pruneOld: backups=" + backups.size() + ", logs=" + logs.size() + ", keep=" + keep);
+            int removed = pruneList(ctx, backups, keep) + pruneList(ctx, logs, keep);
+            LogStore.add(ctx, "pruneOld: удалено " + removed);
+        } catch (Exception e) {
+            LogStore.add(ctx, "pruneOld: ошибка — " + e.getClass().getSimpleName());
         }
     }
 
-    private static void pruneList(Context ctx, List<String[]> list, int keep) {
-        if (list.size() <= keep) return;
+    private static int pruneList(Context ctx, List<String[]> list, int keep) {
+        if (list.size() <= keep) return 0;
         Collections.sort(list, (a, b) -> b[1].compareTo(a[1]));
+        int removed = 0;
         for (int i = keep; i < list.size(); i++) {
             try {
                 Uri folder = Uri.parse(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -357,8 +366,10 @@ public final class Backup {
                 Uri doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                         folder, list.get(i)[0]);
                 ctx.getContentResolver().delete(doc, null, null);
+                removed++;
             } catch (Exception ignored) {
             }
         }
+        return removed;
     }
 }
