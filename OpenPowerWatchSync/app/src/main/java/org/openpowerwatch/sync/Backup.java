@@ -17,8 +17,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -143,7 +141,6 @@ public final class Backup {
                 long missed = missedCount(ctx);
                 if (missed > 0) flushPending(ctx);
                 markDone(ctx, 0);
-                pruneOld(ctx, 3);
                 return "Бэкап: " + fileName + " (" + kb + ") — записан в папку"
                         + (missed > 0 ? ", дослано пропущенных: " + missed : "")
                         + " | " + logReport;
@@ -155,7 +152,6 @@ public final class Backup {
                 boolean pub = savePublicCopy(ctx, fileName, data, "application/json");
                 long missed = missedCount(ctx) + 1;
                 markDone(ctx, missed);
-                pruneOld(ctx, 3);
                 return "Бэкап: " + fileName + " (" + kb + ") — не слилось ("
                         + missed + " подряд), сохранено на телефоне"
                         + (pub ? ", копия в Download" : "")
@@ -310,67 +306,5 @@ public final class Backup {
         } catch (Exception e) {
             return "";
         }
-    }
-
-    private static void pruneOld(Context ctx, int keep) {
-        try {
-            String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .getString(KEY_FOLDER, null);
-            if (folder == null) {
-                LogStore.add(ctx, "pruneOld: папка не выбрана");
-                return;
-            }
-            Uri dir = Uri.parse(folder);
-            Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
-                    dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
-            android.database.Cursor c = ctx.getContentResolver().query(
-                    android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
-                            docUri, android.provider.DocumentsContract.getTreeDocumentId(dir)),
-                    new String[] {
-                            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME
-                    }, null, null, null);
-            if (c == null) {
-                LogStore.add(ctx, "pruneOld: курсор null");
-                return;
-            }
-            List<String[]> backups = new ArrayList<>();
-            List<String[]> logs = new ArrayList<>();
-            while (c.moveToNext()) {
-                String id = c.getString(0);
-                String name = c.getString(1);
-                if (name == null) continue;
-                if (name.startsWith("openpw_backup_") && name.endsWith(".json")) {
-                    backups.add(new String[]{id, name});
-                } else if (name.startsWith("openpw_logs_") && name.endsWith(".txt")) {
-                    logs.add(new String[]{id, name});
-                }
-            }
-            c.close();
-            LogStore.add(ctx, "pruneOld: backups=" + backups.size() + ", logs=" + logs.size() + ", keep=" + keep);
-            int removed = pruneList(ctx, backups, keep) + pruneList(ctx, logs, keep);
-            LogStore.add(ctx, "pruneOld: удалено " + removed);
-        } catch (Exception e) {
-            LogStore.add(ctx, "pruneOld: ошибка — " + e.getClass().getSimpleName());
-        }
-    }
-
-    private static int pruneList(Context ctx, List<String[]> list, int keep) {
-        if (list.size() <= keep) return 0;
-        Collections.sort(list, (a, b) -> b[1].compareTo(a[1]));
-        int removed = 0;
-        for (int i = keep; i < list.size(); i++) {
-            try {
-                Uri folder = Uri.parse(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getString(KEY_FOLDER, null));
-                Uri doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(
-                        folder, list.get(i)[0]);
-                android.provider.DocumentsContract.deleteDocument(ctx.getContentResolver(), doc);
-                removed++;
-            } catch (Exception e) {
-                LogStore.add(ctx, "pruneOld delete error: " + e.getClass().getSimpleName());
-            }
-        }
-        return removed;
     }
 }
