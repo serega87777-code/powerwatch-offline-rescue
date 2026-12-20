@@ -20,9 +20,9 @@ public final class AppLocation {
     /** Контекст приложения — задаётся один раз в MainActivity.onCreate. */
     private static Context appCtx;
 
-    // Запасной вариант — центр Егорьевска (если кэш пуст)
-    public static final double DEFAULT_LAT = 55.3825;
-    public static final double DEFAULT_LON = 39.2342;
+    // Запасной вариант — Егорьевск (если кэш пуст)
+    public static final double DEFAULT_LAT = 55.369;
+    public static final double DEFAULT_LON = 39.038;
 
     /** Точность, при которой свежий замер считается достаточным и отдаётся сразу. */
     private static final int GOOD_ACCURACY_M = 30;
@@ -57,8 +57,8 @@ public final class AppLocation {
     public static void save(Context ctx, double lat, double lon) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
-                .putLong(KEY_LAT, Double.doubleToRawLongBits(lat))
-                .putLong(KEY_LON, Double.doubleToRawLongBits(lon))
+                .putLong(KEY_LAT, Double.doubleToLongBits(lat))
+                .putLong(KEY_LON, Double.doubleToLongBits(lon))
                 .apply();
     }
 
@@ -220,4 +220,4 @@ public final class AppLocation {
     }
 
     private AppLocation() {}
-                        }
+}
