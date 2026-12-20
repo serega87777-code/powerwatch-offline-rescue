@@ -1,6 +1,7 @@
 package org.openpowerwatch.sync;
 
 import android.content.Context;
+import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -18,12 +19,16 @@ public final class Weather {
     private static final String KEY_LAT = "lat";
     private static final String KEY_LON = "lon";
     private static final String KEY_LINE = "weather_line";
+    private static final String TAG = "PW_WEATHER";
 
     public static String cached(Context ctx) {
         try {
             return ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getString(KEY_LINE, "");
-        } catch (Exception e) { return ""; }
+        } catch (Exception e) {
+            Log.e(TAG, "Ошибка чтения кэша погоды", e);
+            return "";
+        }
     }
 
     public static void refreshNow(Context ctx) {
@@ -31,7 +36,13 @@ public final class Weather {
                 ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
         double lat = Double.longBitsToDouble(sp.getLong(KEY_LAT, 0));
         double lon = Double.longBitsToDouble(sp.getLong(KEY_LON, 0));
-        if (lat == 0.0 && lon == 0.0) return;
+
+        Log.d(TAG, "Координаты для запроса: lat=" + lat + ", lon=" + lon);
+        if (lat == 0.0 && lon == 0.0) {
+            Log.e(TAG, "Координаты нулевые — запрос погоды не будет выполнен!");
+            return;
+        }
+
         LogStore.add(ctx, "Weather: запрос с координатами " + lat + ", " + lon);
 
         try {
@@ -42,6 +53,8 @@ public final class Weather {
                     + "&forecast_days=1"
                     + "&timezone=auto";
 
+            Log.d(TAG, "Запрос к API: " + url);
+
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(5000);
             c.setReadTimeout(5000);
@@ -51,25 +64,30 @@ public final class Weather {
             while ((line = r.readLine()) != null) sb.append(line);
             r.close();
 
-            JSONObject root = new JSONObject(sb.toString());
+            String response = sb.toString();
+            Log.d(TAG, "Ответ от API (первые 200 символов): " + response.substring(0, Math.min(200, response.length())));
+
+            JSONObject root = new JSONObject(response);
             JSONObject cur = root.getJSONObject("current");
             double precip = cur.optDouble("precipitation", 0.0);
             int code = cur.optInt("weather_code", -1);
             double temp = cur.optDouble("temperature_2m", Double.NaN);
 
+            Log.d(TAG, "Получено: code=" + code + ", precip=" + precip + ", temp=" + temp);
+
             String nowText = describe(code, precip);
-if (nowText.isEmpty()) {
-    LogStore.add(ctx, "Weather: код не распознан: code=" + code + " precip=" + precip);
-    return;
-}
-            if (nowText.isEmpty()) return;
+            if (nowText.isEmpty()) {
+                LogStore.add(ctx, "Weather: код не распознан: code=" + code + " precip=" + precip);
+                Log.e(TAG, "Не удалось описать погоду: code=" + code + ", precip=" + precip);
+                return;
+            }
 
             String text = nowText;
             if (!Double.isNaN(temp)) {
                 text = text + ", " + String.format(Locale.getDefault(), "%+.0f°", temp);
             }
 
-            // Прогноз на ближайший час (следующий час в массиве hourly).
+            // Прогноз на ближайший час
             try {
                 JSONObject hourly = root.optJSONObject("hourly");
                 if (hourly != null) {
@@ -77,7 +95,6 @@ if (nowText.isEmpty()) {
                     JSONArray codes = hourly.optJSONArray("weather_code");
                     JSONArray precs = hourly.optJSONArray("precipitation");
                     if (times != null && codes != null) {
-                        // Находим текущий час: время в формате "2026-12-18T21:00".
                         String nowIso = cur.optString("time", "");
                         int idx = 0;
                         for (int i = 0; i < times.length(); i++) {
@@ -97,10 +114,12 @@ if (nowText.isEmpty()) {
             } catch (Exception ignored) {}
 
             sp.edit().putString(KEY_LINE, text).apply();
-LogStore.add(ctx, "Weather: СОХРАНЕНО в кэш: " + text);
+            LogStore.add(ctx, "Weather: СОХРАНЕНО в кэш: " + text);
+            Log.d(TAG, "ИТОГОВЫЙ ТЕКСТ ПОГОДЫ: " + text);
         } catch (Exception e) {
-  LogStore.add(ctx, "Weather: ОШИБКА: " + e.getClass().getSimpleName()
-          + ": " + e.getMessage());
+            LogStore.add(ctx, "Weather: ОШИБКА: " + e.getClass().getSimpleName()
+                    + ": " + e.getMessage());
+            Log.e(TAG, "Ошибка при запросе погоды", e);
         }
     }
 
