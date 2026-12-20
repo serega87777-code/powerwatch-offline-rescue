@@ -58,7 +58,6 @@ public final class Weather {
             double temp = cur.optDouble("temperature_2m", Double.NaN);
 
             String nowText = describe(code, precip);
-            String nowText = describe(code, precip);
 if (nowText.isEmpty()) {
     LogStore.add(ctx, "Weather: код не распознан: code=" + code + " precip=" + precip);
     return;
