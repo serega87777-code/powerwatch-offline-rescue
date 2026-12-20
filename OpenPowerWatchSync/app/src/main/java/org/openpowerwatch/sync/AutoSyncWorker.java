@@ -391,6 +391,7 @@ public class AutoSyncWorker extends Worker {
     private static void safePublishWithWeather(Context ctx) {
         // Сначала обновляем погоду (если класс Weather существует)
         Weather.refreshNow(ctx);
+        LogStore.add(ctx, "Weather: " + text);
         // Потом публикуем уведомление
         publishSunLive(ctx);
     }
