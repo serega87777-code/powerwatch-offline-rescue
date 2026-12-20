@@ -6,7 +6,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 
-/** Паттерн вибрации: сердцебиение (два удара + пауза, 10 циклов ≈ 10 сек). */
+/** Паттерн вибрации: сердцебиение (два удара + пауза, 7 циклов ≈ 7 сек). */
 public final class Vibro {
 
     private static final long[] SYNC_PATTERN = {
@@ -16,10 +16,7 @@ public final class Vibro {
             100L, 200L, 100L, 600L,       // 4
             100L, 200L, 100L, 600L,       // 5
             100L, 200L, 100L, 600L,       // 6
-            100L, 200L, 100L, 600L,       // 7
-            100L, 200L, 100L, 600L,       // 8
-            100L, 200L, 100L, 600L,       // 9
-            100L, 200L, 100L, 600L        // 10
+            100L, 200L, 100L, 600L        // 7
     };
 
     private Vibro() {}
@@ -36,7 +33,7 @@ public final class Vibro {
         return (v != null && v.hasVibrator()) ? v : null;
     }
 
-    /** «Сердцебиение» (два удара + пауза, 10 циклов ≈ 10 сек), амплитуда 255 (максимум). */
+    /** «Сердцебиение» (два удара + пауза, 7 циклов ≈ 7 сек), амплитуда 255 (максимум). */
     public static void syncPattern(Context ctx) {
         Vibrator v = vibrator(ctx);
         if (v == null) {
@@ -49,8 +46,8 @@ public final class Vibro {
                 amps[i] = (i % 2 == 1) ? 255 : 0;
             }
             v.vibrate(VibrationEffect.createWaveform(SYNC_PATTERN, amps, -1));
-        } catch (Exception e) {
-            v.vibrate(VibrationEffect.createWaveform(SYNC_PATTERN, -1));
+        } catch (Throwable e) {
+            v.vibrate(SYNC_PATTERN, -1);
         }
         LogStore.add(ctx, "Вибро: паттерн запущен");
     }
@@ -63,7 +60,11 @@ public final class Vibro {
             return;
         }
         long[] timings = {0, 75, 150, 75, 150, 75};
-        v.vibrate(VibrationEffect.createWaveform(timings, -1));
+        if (Build.VERSION.SDK_INT >= 26) {
+            v.vibrate(VibrationEffect.createWaveform(timings, -1));
+        } else {
+            v.vibrate(timings, -1);
+        }
         LogStore.add(ctx, "Вибро: паттерн ошибки запущен");
     }
 }
