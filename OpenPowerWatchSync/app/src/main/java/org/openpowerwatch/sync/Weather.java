@@ -32,6 +32,7 @@ public final class Weather {
         double lat = Double.longBitsToDouble(sp.getLong(KEY_LAT, 0));
         double lon = Double.longBitsToDouble(sp.getLong(KEY_LON, 0));
         if (lat == 0.0 && lon == 0.0) return;
+        LogStore.add(ctx, "Weather: запрос с координатами " + lat + ", " + lon);
 
         try {
             String url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
@@ -57,6 +58,11 @@ public final class Weather {
             double temp = cur.optDouble("temperature_2m", Double.NaN);
 
             String nowText = describe(code, precip);
+            String nowText = describe(code, precip);
+if (nowText.isEmpty()) {
+    LogStore.add(ctx, "Weather: код не распознан: code=" + code + " precip=" + precip);
+    return;
+}
             if (nowText.isEmpty()) return;
 
             String text = nowText;
@@ -92,8 +98,10 @@ public final class Weather {
             } catch (Exception ignored) {}
 
             sp.edit().putString(KEY_LINE, text).apply();
-        } catch (Exception ignored) {
-            // Нет сети или сервис недоступен - кэш остаётся прежним
+LogStore.add(ctx, "Weather: СОХРАНЕНО в кэш: " + text);
+        } catch (Exception e) {
+  LogStore.add(ctx, "Weather: ОШИБКА: " + e.getClass().getSimpleName()
+          + ": " + e.getMessage());
         }
     }
 
