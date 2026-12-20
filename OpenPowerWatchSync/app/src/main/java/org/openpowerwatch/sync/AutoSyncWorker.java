@@ -397,10 +397,6 @@ public class AutoSyncWorker extends Worker {
     }
     public static void publishSunLive(Context ctx) {
         android.content.SharedPreferences sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE);
-sp.edit()
-    .putLong("lat", java.lang.Double.doubleToLongBits(55.7558))
-    .putLong("lon", java.lang.Double.doubleToLongBits(37.6176))
-    .apply();
         boolean show = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
         .getBoolean("show_countdown", true);
 if (!show) {
