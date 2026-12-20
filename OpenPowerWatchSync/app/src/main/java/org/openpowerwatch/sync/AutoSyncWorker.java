@@ -78,6 +78,7 @@ public class AutoSyncWorker extends Worker {
     public Result doWork() {
         Context app = getApplicationContext();
         String kind = eventKind();
+        Weather.refreshNow(app);
 
         long scheduledTime = getInputData().getLong(KEY_TIME, System.currentTimeMillis());
 
