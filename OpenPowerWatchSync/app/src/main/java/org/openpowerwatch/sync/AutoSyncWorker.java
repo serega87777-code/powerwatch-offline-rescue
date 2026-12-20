@@ -419,7 +419,7 @@ if (!show) {
 
         // В журнал пишем только когда меняются сами времена — иначе тик заспамит журнал.
         try {
-            android.content.SharedPreferences sp =
+            android.content.SharedPreferences prefs =
                     ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
             String prevText = sp.getString("last_live_text", null);
             if (!sLastLiveBase.equals(prevText)) {
