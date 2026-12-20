@@ -41,6 +41,7 @@ public class ForegroundService extends Service {
         startForeground(NOTIF_ID, buildNotif());
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(OLD_NOTIF_ID);
+        handler.removeCallbacks(updater);
         handler.post(updater);
         return START_STICKY;
     }
