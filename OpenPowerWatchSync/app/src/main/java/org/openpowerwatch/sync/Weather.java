@@ -16,8 +16,6 @@ import org.json.JSONObject;
 public final class Weather {
     private Weather() {}
 
-    private static final String KEY_LAT = "lat";
-    private static final String KEY_LON = "lon";
     private static final String KEY_LINE = "weather_line";
     private static final String TAG = "PW_WEATHER";
 
@@ -34,8 +32,10 @@ public final class Weather {
     public static void refreshNow(Context ctx) {
         android.content.SharedPreferences sp =
                 ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        double lat = Double.longBitsToDouble(sp.getLong(KEY_LAT, 0));
-        double lon = Double.longBitsToDouble(sp.getLong(KEY_LON, 0));
+
+        // Координаты берём из AppLocation (GPS/кэш, Егорьевск), а не из settings.
+        double lat = AppLocation.getLatitude();
+        double lon = AppLocation.getLongitude();
 
         Log.d(TAG, "Координаты для запроса: lat=" + lat + ", lon=" + lon);
         if (lat == 0.0 && lon == 0.0) {
