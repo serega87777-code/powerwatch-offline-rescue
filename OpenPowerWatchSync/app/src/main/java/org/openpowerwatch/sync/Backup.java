@@ -28,7 +28,7 @@ public final class Backup {
     private static final String KEY_FOLDER = "saf_folder";
     private static final String KEY_MISSED = "missed_count";
 
-    private static final long MIN_INTERVAL_MS = 20L * 60 * 60 * 1000;
+    private static final long MIN_INTERVAL_MS = 24L * 60 * 60 * 1000;
     private static final long MAX_INLINE_FILE = 1024L * 1024;
 
     private Backup() {}
@@ -158,6 +158,7 @@ public final class Backup {
                         + " | " + logReport;
             }
         } catch (Exception e) {
+            LogStore.add(ctx, "Бэкап: ОШИБКА: " + e.getClass().getSimpleName());
             return "Бэкап: ошибка — " + e.getClass().getSimpleName();
         }
     }
