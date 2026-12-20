@@ -16,8 +16,8 @@ package org.openpowerwatch.sync;
 public final class SunTimes {
 
     private static final double RAD = Math.PI / 180.0;
-    private static double LAT = 55.38;
-    private static double LON = 39.03;
+    private static double LAT = 55.369;
+    private static double LON = 39.038;
     /** Поправка вибро-отметки: будильник ставится на 5 минут позже расчётного
      *  момента события. Реальный закат приходит на ~1-2 минуты позже расчёта
      *  (идеальный горизонт, уровень моря), плюс ColorOS иногда доставляет
