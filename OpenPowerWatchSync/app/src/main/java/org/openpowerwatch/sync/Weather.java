@@ -68,7 +68,12 @@ public final class Weather {
             Log.d(TAG, "Ответ от API (первые 200 символов): " + response.substring(0, Math.min(200, response.length())));
 
             JSONObject root = new JSONObject(response);
-            JSONObject cur = root.getJSONObject("current");
+            JSONObject cur = root.optJSONObject("current");
+            if (cur == null) {
+                LogStore.add(ctx, "Weather: в ответе нет current");
+                Log.e(TAG, "В ответе API нет объекта current");
+                return;
+            }
             double precip = cur.optDouble("precipitation", 0.0);
             int code = cur.optInt("weather_code", -1);
             double temp = cur.optDouble("temperature_2m", Double.NaN);
