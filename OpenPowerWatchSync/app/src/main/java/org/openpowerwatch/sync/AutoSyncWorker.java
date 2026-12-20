@@ -59,10 +59,7 @@ public class AutoSyncWorker extends Worker {
         100L, 200L, 100L, 600L,       // 4
         100L, 200L, 100L, 600L,       // 5
         100L, 200L, 100L, 600L,       // 6
-        100L, 200L, 100L, 600L,       // 7
-        100L, 200L, 100L, 600L,       // 8
-        100L, 200L, 100L, 600L,       // 9
-        100L, 200L, 100L, 600L        // 10
+        100L, 200L, 100L, 600L        // 7
 };
     private static final long[] PAT_ERR = {0, 75, 120, 75, 120, 75};
 
