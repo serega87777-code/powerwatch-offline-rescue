@@ -27,7 +27,8 @@ public final class AppLocation {
     /** Точность, при которой свежий замер считается достаточным и отдаётся сразу. */
     private static final int GOOD_ACCURACY_M = 30;
     /** Сколько ждём свежую точку. */
-    private static final long TIMEOUT_MS = 20000;
+    /** Сколько ждём свежую точку. */
+private static final long TIMEOUT_MS = 60000;
 
     /** Вызвать один раз при старте приложения. */
     public static void init(Context ctx) {
@@ -99,7 +100,7 @@ if (best != null) {
     }
 
     /** Запрашивает свежую GPS-точку. При успехе сохраняет координаты.
-     *  Логика: слушаем GPS и сеть до 20 секунд; хорошую точность (до 30 м)
+     *  Логика: слушаем GPS и сеть до 60 секунд; хорошую точность (до 30 м)
      *  отдаём сразу, грубую — копим и в конце отдаём лучшую. */
     public static void requestCurrent(Context ctx, final GpsCallback cb) {
         try {
@@ -209,9 +210,9 @@ if (best != null) {
                 if (c != null) {
                     save(ctx, c.getLatitude(), c.getLongitude());
                     cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
-                            "спутники не пойманы за 20 с, отдан кэш (последняя известная точка)");
+                            "спутники не пойманы за 60 с, отдан кэш (последняя известная точка)");
                 } else {
-                    cb.onResult(0, 0, 0, "За 20 с координаты не получены — выйдите на открытое небо");
+                    cb.onResult(0, 0, 0, "За 60 с координаты не получены — выйдите на открытое небо"
                 }
             }, TIMEOUT_MS);
         } catch (Exception e) {
