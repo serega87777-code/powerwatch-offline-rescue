@@ -746,6 +746,9 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
     }
 
     public static void schedule(Context context, long intervalHours) {
+        try {
+    WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
+} catch (Exception ignored) {}
         WorkManager wm = WorkManager.getInstance(context);
         wm.cancelUniqueWork(WORK_NAME);
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
