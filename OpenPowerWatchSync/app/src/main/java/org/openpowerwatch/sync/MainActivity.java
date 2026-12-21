@@ -225,7 +225,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             showFatalError(t);
         }
-
+    }
     private void initApp() {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
