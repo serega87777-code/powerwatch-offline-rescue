@@ -74,7 +74,16 @@ public final class AppLocation {
                     (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) return;
             Location best = bestLastKnown(lm);
-            if (best != null) save(ctx, best.getLatitude(), best.getLongitude());
+if (best != null) {
+    double dLat = getLatitude(), dLon = getLongitude();
+    double dAcc = Math.abs(dLat - DEFAULT_LAT) + Math.abs(dLon - DEFAULT_LON);
+    boolean savedIsDefault = dAcc < 0.000001;
+    boolean bestIsBetter = best.getAccuracy() <= GOOD_ACCURACY_M || savedIsDefault;
+    LogStore.add(ctx, "AppLocation: autoRefresh " + (bestIsBetter ? "обновил" : "пропустил (кэш грубее)")
+            + " координаты: " + best.getLatitude() + ", " + best.getLongitude()
+            + " (" + best.getProvider() + ", ±" + Math.round(best.getAccuracy()) + " м)");
+    if (bestIsBetter) save(ctx, best.getLatitude(), best.getLongitude());
+}
         } catch (Exception ignored) {
         }
     }
