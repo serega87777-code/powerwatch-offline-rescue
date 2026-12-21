@@ -257,30 +257,16 @@ public class MainActivity extends Activity {
         uiTick.post(tickRunner);
 
         cbShowCountdown.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
-            if (isChecked) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    startForegroundService(serviceIntent);
-                } else {
-                    startService(serviceIntent);
-                }
-            } else {
-                stopService(serviceIntent);
-            }
-            getSharedPreferences("settings", MODE_PRIVATE)
-                    .edit().putBoolean("show_countdown", isChecked).apply();
-        });
-       boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
-        .getBoolean("show_countdown", true);
-        if (showCountdown) {
-            android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
-            }
-        }
+    getSharedPreferences("settings", MODE_PRIVATE)
+            .edit().putBoolean("show_countdown", isChecked).apply();
+    // Сервис больше не держим постоянно (иначе Android 14+ убивает приложение).
+    // Сводку обновляет WorkManager (LIVE_TICK каждые 15 минут).
+    android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
+    stopService(serviceIntent);
+    if (isChecked) {
+        AutoSyncWorker.publishSunLive(this);
     }
+});
 
     @Override protected void onDestroy() {
         super.onDestroy();
