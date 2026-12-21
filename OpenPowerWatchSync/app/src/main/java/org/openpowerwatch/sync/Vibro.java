@@ -1,5 +1,6 @@
 package org.openpowerwatch.sync;
 
+import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Build;
 import android.os.VibrationEffect;
@@ -21,6 +22,17 @@ public final class Vibro {
 
     private Vibro() {}
 
+    /** Проверка системного «Не беспокоить» на телефоне. */
+    private static boolean isDndActive(Context ctx) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            return nm != null
+                    && nm.getCurrentInterruptionFilter() != NotificationManager.INTERRUPTION_FILTER_ALL;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static Vibrator vibrator(Context ctx) {
         Vibrator v;
         if (Build.VERSION.SDK_INT >= 31) {
@@ -35,6 +47,10 @@ public final class Vibro {
 
     /** «Сердцебиение» (два удара + пауза, 7 циклов ≈ 7 сек), амплитуда 255 (максимум). */
     public static void syncPattern(Context ctx) {
+        if (isDndActive(ctx)) {
+            LogStore.add(ctx, "Вибро: Не беспокоить активно — пропущено");
+            return;
+        }
         Vibrator v = vibrator(ctx);
         if (v == null) {
             LogStore.add(ctx, "Вибро: вибратор недоступен");
@@ -54,6 +70,10 @@ public final class Vibro {
 
     /** Ошибка: три коротких по 75 мс — оставляем как было. */
     public static void errorPattern(Context ctx) {
+        if (isDndActive(ctx)) {
+            LogStore.add(ctx, "Вибро: Не беспокоить активно — ошибка пропущена");
+            return;
+        }
         Vibrator v = vibrator(ctx);
         if (v == null) {
             LogStore.add(ctx, "Вибро: вибратор недоступен (ошибка)");
