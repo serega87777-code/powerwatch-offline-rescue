@@ -669,22 +669,29 @@ public class SyncEngine {
     }
 
     @SuppressWarnings("deprecation")
-    private void vibrate(long ms, int repeat) {
-        try {
-            Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-            if (v == null || !v.hasVibrator()) return;
-            if (repeat <= 0) {
-                v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
-                return;
-            }
-            long[] pattern = new long[1 + repeat * 2];
-            for (int i = 0; i < repeat; i++) {
-                pattern[1 + i * 2] = ms;
-                pattern[2 + i * 2] = 150;
-            }
-            v.vibrate(VibrationEffect.createWaveform(pattern, -1));
-        } catch (Exception ignored) {}
-    }
+private void vibrate(long ms, int repeat) {
+    try {
+        // Уважаем системный «Не беспокоить» на телефоне (в т.ч. по расписанию).
+        android.app.NotificationManager nm =
+                (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null
+                && nm.getCurrentInterruptionFilter() != android.app.NotificationManager.INTERRUPTION_FILTER_ALL) {
+            return;
+        }
+        Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        if (v == null || !v.hasVibrator()) return;
+        if (repeat <= 0) {
+            v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+            return;
+        }
+        long[] pattern = new long[1 + repeat * 2];
+        for (int i = 0; i < repeat; i++) {
+            pattern[1 + i * 2] = ms;
+            pattern[2 + i * 2] = 150;
+        }
+        v.vibrate(VibrationEffect.createWaveform(pattern, -1));
+    } catch (Throwable ignored) {}
+}
 
     @SuppressLint("MissingPermission")
     public static String safeName(BluetoothDevice d) {
