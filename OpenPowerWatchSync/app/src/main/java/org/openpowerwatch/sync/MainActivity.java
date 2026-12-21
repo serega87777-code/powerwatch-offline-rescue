@@ -225,7 +225,6 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             showFatalError(t);
         }
-    }
 
     private void initApp() {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -267,7 +266,8 @@ public class MainActivity extends Activity {
         AutoSyncWorker.publishSunLive(this);
     }
 });
-
+    }
+        
     @Override protected void onDestroy() {
         super.onDestroy();
         uiTick.removeCallbacks(tickRunner);
