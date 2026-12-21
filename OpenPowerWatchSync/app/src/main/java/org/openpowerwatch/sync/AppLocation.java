@@ -212,7 +212,7 @@ if (best != null) {
                     cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
                             "спутники не пойманы за 60 с, отдан кэш (последняя известная точка)");
                 } else {
-                    cb.onResult(0, 0, 0, "За 60 с координаты не получены — выйдите на открытое небо"
+                    cb.onResult(0, 0, 0, "За 60 с координаты не получены — выйдите на открытое небо");
                 }
             }, TIMEOUT_MS);
         } catch (Exception e) {
