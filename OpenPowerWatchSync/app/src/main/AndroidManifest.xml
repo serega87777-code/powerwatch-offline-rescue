@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Живые оповещения (Live Updates / promoted notifications):
          без этого разрешения ColorOS не считает наши ongoing-уведомления
@@ -50,6 +51,17 @@
         <receiver
             android:name="org.openpowerwatch.sync.AutoSyncWorker$SunAlarmReceiver"
             android:exported="false" />
+
+        <!-- Восстановление автосинка после перезагрузки -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>
