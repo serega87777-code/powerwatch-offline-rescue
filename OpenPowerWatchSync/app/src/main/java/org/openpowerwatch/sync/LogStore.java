@@ -38,7 +38,7 @@ public final class LogStore {
                 if (o != null && now - o.optLong("t", 0) <= RETENTION_MS) fresh.put(o);
             }
             // Ограничиваем журнал последними 500 записями
-            while (fresh.length() > 500) fresh.remove(0);
+            while (fresh.length() > 700) fresh.remove(0);
             prefs(c).edit().putString("entries", fresh.toString()).apply();
         } catch (Exception ignored) {}
     }
