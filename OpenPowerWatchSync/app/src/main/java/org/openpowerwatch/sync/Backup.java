@@ -198,6 +198,46 @@ public final class Backup {
         }
     }
 
+    /** Сбрасывает часть журнала (JSONArray записей) в SAF-папку как текст.
+     *  Возвращает true только если файл реально записан. */
+    public static boolean saveLogPart(Context ctx, JSONArray entries) {
+        try {
+            if (entries == null || entries.length() == 0) return false;
+            String folder = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_FOLDER, null);
+            if (folder == null) return false;
+
+            SimpleDateFormat fmt = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject o = entries.optJSONObject(i);
+                if (o == null) continue;
+                long t = o.optLong("t", 0);
+                sb.append(fmt.format(new Date(t))).append("  ")
+                  .append(o.optString("m", "")).append("\n");
+            }
+            byte[] data = sb.toString().getBytes(StandardCharsets.UTF_8);
+            if (data.length <= 1) return false;
+
+            String stamp = new SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(new Date());
+            String fileName = "openpw_logs_part_" + stamp + ".txt";
+
+            Uri dir = Uri.parse(folder);
+            Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                    dir, android.provider.DocumentsContract.getTreeDocumentId(dir));
+            Uri newDoc = android.provider.DocumentsContract.createDocument(
+                    ctx.getContentResolver(), docUri, "text/plain", fileName);
+            if (newDoc == null) return false;
+            OutputStream os = ctx.getContentResolver().openOutputStream(newDoc);
+            if (os == null) return false;
+            os.write(data);
+            os.close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static boolean savePublicCopy(Context ctx, String fileName, byte[] data, String mime) {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
