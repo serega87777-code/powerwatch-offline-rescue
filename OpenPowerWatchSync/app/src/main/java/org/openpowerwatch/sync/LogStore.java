@@ -13,9 +13,13 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** Постоянный журнал: записи с меткой времени живут 24 часа и затем удаляются. */
+/** Постоянный журнал: записи с меткой времени живут 24 часа и затем удаляются.
+ *  При достижении 400 записей журнал сбрасывается в файл на SD (SAF)
+ *  и из памяти остаются только последние 20 записей. */
 public final class LogStore {
     private static final long RETENTION_MS = 24L * 60 * 60 * 1000;
+    private static final int PART_SIZE = 400;
+    private static final int KEEP_AFTER_PART = 20;
 
     private LogStore() {}
 
@@ -37,6 +41,19 @@ public final class LogStore {
                 JSONObject o = arr.optJSONObject(i);
                 if (o != null && now - o.optLong("t", 0) <= RETENTION_MS) fresh.put(o);
             }
+
+            // Ротация: при достижении PART_SIZE сбрасываем журнал в файл на SD.
+            if (fresh.length() >= PART_SIZE) {
+                if (Backup.saveLogPart(c, fresh)) {
+                    JSONArray kept = new JSONArray();
+                    int from = Math.max(0, fresh.length() - KEEP_AFTER_PART);
+                    for (int i = from; i < fresh.length(); i++) {
+                        kept.put(fresh.optJSONObject(i));
+                    }
+                    fresh = kept;
+                }
+            }
+
             prefs(c).edit().putString("entries", fresh.toString()).apply();
         } catch (Exception ignored) {}
     }
