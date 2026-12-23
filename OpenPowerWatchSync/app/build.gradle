@@ -2,7 +2,7 @@ plugins { id "com.android.application" }
 
 // versionCode считается сам: число секунд с начала 2025 года — каждая сборка больше предыдущей.
 // versionName показывает дату и время сборки, например 0.2.1128.2017
-def buildCode = (System.currentTimeMillis() - 1735689600000L) as Integer
+def buildCode = (int) ((System.currentTimeMillis() - 1767225600000L) / 1000L)
 def buildName = "0.2." + new Date().format("MMdd.HHmm")
 
 // Постоянный ключ подписи (PKCS12), одна строка base64. Пароль: android.
