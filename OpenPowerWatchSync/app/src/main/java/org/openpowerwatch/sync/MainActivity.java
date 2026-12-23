@@ -220,8 +220,9 @@ public class MainActivity extends Activity {
     log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
     runOnUiThread(() -> {
         if (syncButton == null) return;
+        if (syncAllButton != null) tint(syncAllButton, anyOk ? 0xFF3FB950 : 0xFF85149);
         tint(syncButton, anyOk ? 0xFF3FB950 : 0xFFF85149);
-        uiTick.postDelayed(() -> tint(syncButton, 0), 5000);
+        uiTick.postDelayed(() -> { tint(syncButton, 0); tint(syncAllButton, 0); }, 5000);
     });
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
@@ -463,8 +464,8 @@ public class MainActivity extends Activity {
         syncButton.setOnClickListener(v -> { tint(syncButton, 0xFFD29922); syncNow(); });
         root.addView(syncButton);
 
-        Button syncAllButton = styledButton("Синк все", btn, text);
-        syncAllButton.setOnClickListener(v -> syncAll());
+        syncAllButton = styledButton("Синк все", btn, text);
+        syncAllButton.setOnClickListener(v -> { tint(syncAllButton, 0xFFD29922); syncAll(); });
         LinearLayout syncRow = new LinearLayout(this);
 syncRow.setOrientation(LinearLayout.HORIZONTAL);
 
