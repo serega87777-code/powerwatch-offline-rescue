@@ -171,6 +171,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private Button syncButton;
+
+    private void tint(Button b, int color) {
+    if (b == null) return;
+    if (color == 0) color = C[palette()][BTN];
+    b.setBackgroundTintList(ColorStateList.valueOf(color));
+}
+
     private Button testSunset;
     private Button testSunrise;
     private Button testError;
@@ -208,8 +216,13 @@ public class MainActivity extends Activity {
         }
         @Override public void onLog(String s) { log(s); }
         @Override public void onSyncResult(boolean anyOk) {
-            currentMac = null;
-            log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
+    currentMac = null;
+    log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
+    runOnUiThread(() -> {
+        if (syncButton == null) return;
+        tint(syncButton, anyOk ? 0xFF3FB950 : 0xFFF85149);
+        uiTick.postDelayed(() -> tint(syncButton, 0), 5000);
+    });
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
             showDeviceChooser(found);
@@ -446,8 +459,8 @@ public class MainActivity extends Activity {
         });
         root.addView(scanButton);
 
-        Button syncButton = styledButton("Синхронизировать время", btn, text);
-        syncButton.setOnClickListener(v -> syncNow());
+        syncButton = styledButton("Синхронизировать время", btn, text);
+        syncButton.setOnClickListener(v -> { tint(syncButton, 0xFFD29922); syncNow(); });
         root.addView(syncButton);
 
         Button syncAllButton = styledButton("Синк все", btn, text);
