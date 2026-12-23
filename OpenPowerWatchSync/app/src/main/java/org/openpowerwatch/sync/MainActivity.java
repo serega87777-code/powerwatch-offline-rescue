@@ -174,6 +174,7 @@ public class MainActivity extends Activity {
     private Button syncButton;
     private Button syncAllButton;
     private Button pendingBtn;
+    private Button scanButton;
 
     private void tint(Button b, int color) {
     if (b == null) return;
@@ -229,7 +230,12 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
     });
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
-            showDeviceChooser(found);
+    showDeviceChooser(found);
+    runOnUiThread(() -> {
+        if (scanButton == null) return;
+        tint(scanButton, (found == null || found.isEmpty()) ? 0xFFF85149 : 0xFF3FB950);
+        uiTick.postDelayed(() -> tint(scanButton, 0), 5000);
+    });
         }
     };
 
@@ -456,8 +462,9 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(macInput);
 
-        Button scanButton = styledButton("Сканировать / выбрать часы", btn, text);
+        scanButton = styledButton("Сканировать / выбрать часы", btn, text);
         scanButton.setOnClickListener(v -> {
+            tint(scanButton, 0xFFD29922);
             if (!hasPermissions()) { requestNeededPermissions(); return; }
             engine.startScan(8000);
         });
