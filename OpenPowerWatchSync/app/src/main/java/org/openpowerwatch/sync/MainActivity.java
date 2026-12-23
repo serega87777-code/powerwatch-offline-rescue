@@ -208,8 +208,14 @@ public class MainActivity extends Activity {
         }
         @Override public void onLog(String s) { log(s); }
         @Override public void onSyncResult(boolean anyOk) {
-            currentMac = null;
-            log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
+    currentMac = null;
+    log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
+    runOnUiThread(() -> {
+        if (syncButton == null) return;
+        tint(syncButton, anyOk ? 0xFF3FB950 : 0xFFF85149);
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(() -> tint(syncButton, 0), 5000);
+    });
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
             showDeviceChooser(found);
@@ -446,12 +452,12 @@ public class MainActivity extends Activity {
         });
         root.addView(scanButton);
 
-        Button syncButton = styledButton("Синхронизировать время", btn, text);
+        syncButton = styledButton("Синхронизировать время", btn, text);
         syncButton.setOnClickListener(v -> syncNow());
         root.addView(syncButton);
 
         Button syncAllButton = styledButton("Синк все", btn, text);
-        syncAllButton.setOnClickListener(v -> syncAll());
+        syncButton.setOnClickListener(v -> { tint(syncButton, 0xFFD29922); syncNow(); });
         LinearLayout syncRow = new LinearLayout(this);
 syncRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -797,6 +803,17 @@ outer.addView(root);
     }
 
     private Button styledButton(String label, int bgColor, int textColor) {
+        private Button syncButton;
+
+private void tint(Button b, int color) {
+    if (b == null || b.getBackground() == null) return;
+    if (color == 0) {
+        b.getBackground().clearColorFilter();
+    } else {
+        b.getBackground().setColorFilter(color, android.graphics.PorterDuff.Mode.SRC_ATOP);
+    }
+    b.invalidate();
+}
         Button b = new Button(this);
         b.setText(label);
         b.setTextColor(textColor);
