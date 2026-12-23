@@ -197,7 +197,7 @@ public class AutoSyncWorker extends Worker {
             if (engine.isBusy()) {
                 LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
                 latch.countDown();
-                return Result.success();
+                return;
             }
             final SyncEngine.Listener prev = engine.getListener();
             engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
@@ -205,6 +205,9 @@ public class AutoSyncWorker extends Worker {
             for (String m : macs) engine.queueMac(m);
             engine.startQueue(true);
         });
+        if (engine.isBusy()) {
+           return Result.success();
+        }
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
