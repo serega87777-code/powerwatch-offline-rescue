@@ -507,8 +507,9 @@ syncRow.addView(syncAllButton);
 
 root.addView(syncRow);
 
-                Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
-        gpsButton.setOnClickListener(v -> {
+            Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
+            gpsButton.setOnClickListener(v -> {
+            tint(gpsButton, 0xFFD29922);
             setStatus("Запрашиваю координаты…");
             log("GPS: запрос текущих координат...");
             gpsWaiting = true;
