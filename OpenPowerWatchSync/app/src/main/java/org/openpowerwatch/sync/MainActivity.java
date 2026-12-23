@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
     }
 
     private Button syncButton;
+    private Button syncAllButton;
 
     private void tint(Button b, int color) {
     if (b == null) return;
