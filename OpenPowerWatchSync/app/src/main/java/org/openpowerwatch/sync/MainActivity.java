@@ -537,6 +537,8 @@ root.addView(syncRow);
                     } else {
                         setStatus("Готово (кэш)");
                     }
+                    tint(gpsButton, (err != null && lat == 0 && lon == 0) ? 0xFFF85149 : 0xFF3FB950);
+                    uiTick.postDelayed(() -> tint(gpsButton, 0), 5000);
                 }
             }));
         });
