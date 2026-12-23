@@ -89,7 +89,7 @@ public class SyncEngine {
     private static SyncEngine instance;
 
     // Настройки вибро-звонка: пауза между импульсами/запросами (мс)
-    private static final long PAUSE_MS = 550;
+    private static final long PAUSE_MS = 700;
     private static final byte[] PAUSE = new byte[0];
 
     public static synchronized SyncEngine get(Context context) {
