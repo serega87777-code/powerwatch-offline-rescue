@@ -578,6 +578,9 @@ faceTitle.setOnClickListener(v ->
     faceContainer.setVisibility(faceContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
+            tint(testAutoButton, 0xFFD29922);
+            uiTick.postDelayed(() -> tint(testAutoButton, 0xFF3FB950), 3000);
+            uiTick.postDelayed(() -> tint(testAutoButton, 0), 8000);
             if (SyncEngine.savedMacs(this).isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
             log("Запуск разовой задачи автосинка...");
             setStatus("Автосинк поставлен в очередь");
