@@ -192,22 +192,22 @@ public class AutoSyncWorker extends Worker {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] anyOk = {false};
         Handler main = new Handler(Looper.getMainLooper());
-        main.post(() -> {
-            final SyncEngine engine = SyncEngine.get(app);
-            if (engine.isBusy()) {
-                LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
-                latch.countDown();
-                return;
-            }
-            final SyncEngine.Listener prev = engine.getListener();
-            engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
-            engine.clearQueue();
-            for (String m : macs) engine.queueMac(m);
-            engine.startQueue(true);
-        });
-        if (engine.isBusy()) {
-           return Result.success();
-        }
+final SyncEngine engine = SyncEngine.get(app);
+main.post(() -> {
+    if (engine.isBusy()) {
+        LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
+        latch.countDown();
+        return;
+    }
+    final SyncEngine.Listener prev = engine.getListener();
+    engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
+    engine.clearQueue();
+    for (String m : macs) engine.queueMac(m);
+    engine.startQueue(true);
+});
+if (engine.isBusy()) {
+    return Result.success();
+}
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
