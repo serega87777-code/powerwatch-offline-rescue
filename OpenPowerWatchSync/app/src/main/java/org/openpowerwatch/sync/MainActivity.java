@@ -464,7 +464,7 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         root.addView(scanButton);
 
         syncButton = styledButton("Синхронизировать время", btn, text);
-        syncButton.setOnClickListener(v -> { tint(syncButton, 0xFFD29922); syncNow(); });
+        syncButton.setOnClickListener(v -> { tint(syncButton, 0xFFD29922); pendingBtn = syncButton; syncNow(); });
         root.addView(syncButton);
 
         syncAllButton = styledButton("Синк все", btn, text);
