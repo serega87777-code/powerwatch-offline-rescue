@@ -173,6 +173,7 @@ public class MainActivity extends Activity {
 
     private Button syncButton;
     private Button syncAllButton;
+    private Button pendingBtn;
 
     private void tint(Button b, int color) {
     if (b == null) return;
@@ -220,10 +221,11 @@ public class MainActivity extends Activity {
     currentMac = null;
     log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
     runOnUiThread(() -> {
-        if (syncButton == null) return;
-        if (syncAllButton != null) tint(syncAllButton, anyOk ? 0xFF3FB950 : 0xFF85149);
-        tint(syncButton, anyOk ? 0xFF3FB950 : 0xFFF85149);
-        uiTick.postDelayed(() -> { tint(syncButton, 0); tint(syncAllButton, 0); }, 5000);
+        if (pendingBtn == null) return;
+Button b = pendingBtn;
+pendingBtn = null;
+tint(b, anyOk ? 0xFF3FB950 : 0xFFF85149);
+uiTick.postDelayed(() -> tint(b, 0), 5000);
     });
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
@@ -466,7 +468,7 @@ public class MainActivity extends Activity {
         root.addView(syncButton);
 
         syncAllButton = styledButton("Синк все", btn, text);
-        syncAllButton.setOnClickListener(v -> { tint(syncAllButton, 0xFFD29922); syncAll(); });
+        syncAllButton.setOnClickListener(v -> { tint(syncAllButton, 0xFFD29922); pendingBtn = syncAllButton; syncAll(); });
         LinearLayout syncRow = new LinearLayout(this);
 syncRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -476,6 +478,7 @@ third.setMargins(dp(2), dp(2), dp(2), dp(2));
 Button syncF056 = styledButton("Синк F0:56", btn, text);
 syncF056.setLayoutParams(third);
 syncF056.setOnClickListener(v -> {
+    tint(syncF056, 0xFFD29922); pendingBtn = syncF056;
     engine.clearQueue();
     engine.queueMac("0C:F3:EE:00:F0:56");
     engine.startQueue(false);
@@ -485,6 +488,7 @@ syncRow.addView(syncF056);
 Button syncCC04 = styledButton("Синк CC:04", btn, text);
 syncCC04.setLayoutParams(third);
 syncCC04.setOnClickListener(v -> {
+    tint(syncCC04, 0xFFD29922); pendingBtn = syncCC04;
     engine.clearQueue();
     engine.queueMac("0C:F3:EE:20:CC:04");
     engine.startQueue(false);
