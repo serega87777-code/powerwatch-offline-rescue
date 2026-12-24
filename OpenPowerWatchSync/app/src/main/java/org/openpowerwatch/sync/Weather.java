@@ -18,6 +18,7 @@ public final class Weather {
 
     private static final String KEY_LINE = "weather_line";
     private static final String TAG = "PW_WEATHER";
+    private static long lastFetch = 0;
 
     public static String cached(Context ctx) {
         try {
@@ -42,7 +43,7 @@ public final class Weather {
             Log.e(TAG, "Координаты нулевые — запрос погоды не будет выполнен!");
             return;
         }
-
+        if (System.currentTimeMillis() - lastFetch < 15 * 60 * 1000L) return;                                                                                                   
         LogStore.add(ctx, "Weather: запрос с координатами " + lat + ", " + lon);
 
         try {
@@ -121,6 +122,7 @@ public final class Weather {
             sp.edit().putString(KEY_LINE, text).apply();
             LogStore.add(ctx, "Weather: СОХРАНЕНО в кэш: " + text);
             Log.d(TAG, "ИТОГОВЫЙ ТЕКСТ ПОГОДЫ: " + text);
+            lastFetch = System.currentTimeMillis();
         } catch (Exception e) {
             LogStore.add(ctx, "Weather: ОШИБКА: " + e.getClass().getSimpleName()
                     + ": " + e.getMessage());
