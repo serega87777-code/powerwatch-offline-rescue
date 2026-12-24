@@ -211,7 +211,8 @@ if (best != null) {
                     cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
                   "спутники не пойманы за " + (TIMEOUT_MS / 1000) + " с, отдан кэш (последняя известная точка)");
                 } else {
-                    cb.onResult(0, 0, 0, "За 60 с координаты не получены — выйдите на открытое небо");
+                    cb.onResult(0, 0, 0, "За " + (TIMEOUT_MS / 1000) + " с координаты не получены — выйдите на открытое небо");
+
                 }
             }, TIMEOUT_MS);
         } catch (Exception e) {
