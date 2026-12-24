@@ -28,7 +28,7 @@ public final class AppLocation {
     private static final int GOOD_ACCURACY_M = 30;
     /** Сколько ждём свежую точку. */
     /** Сколько ждём свежую точку. */
-private static final long TIMEOUT_MS = 60000;
+    private static final long TIMEOUT_MS = 20000;
 
     /** Вызвать один раз при старте приложения. */
     public static void init(Context ctx) {
