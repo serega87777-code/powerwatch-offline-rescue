@@ -3,7 +3,7 @@
 
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -12,23 +12,23 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Живые оповещения (Live Updates / promoted notifications):
-         без этого разрешения ColorOS не считает наши ongoing-уведомления
-         "живыми" и не показывает приложение в одноимённом разделе настроек.
-         На старых версиях Android неизвестные разрешения игнорируются — безопасно. -->
+    <!-- Живые оповещения (Живые обновления/рекламированные уведомления):
+         без этого разрешения ColorOS не учитывает наши текущие уведомления
+         "живые" и не показывает приложение в одноимённом разделе настроек.
+         В старых версиях Android неизвестные разрешения отключаются — безопасно. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- Фоновый сервис -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- Точные будильники для вибро-отметок восход/закат -->
+    <!-- Точные будильники для вибро-отметок восхода/заката -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
-    <application
+    <приложение
         android:theme="@style/AppTheme"
         android:label="Open PW Sync"
         android:allowBackup="false"
@@ -42,18 +42,18 @@
         </activity>
 
         <!-- Фоновый сервис -->
-        <service
+        <сервис
             android:name=".ForegroundService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
-        <!-- Приёмник точных будильников восход/закат -->
-        <receiver
+        <!-- Приёмник точных будильников восхода/заката -->
+        <получатель
             android:name="org.openpowerwatch.sync.AutoSyncWorker$SunAlarmReceiver"
             android:exported="false" />
 
-        <!-- Восстановление автосинка после перезагрузки -->
-        <receiver
+        <!-- Восстановление автосинки после перезагрузки -->
+        <получатель
             android:name=".BootReceiver"
             android:exported="true"
             android:enabled="true">
