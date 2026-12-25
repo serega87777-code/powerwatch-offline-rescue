@@ -361,9 +361,10 @@ private void startGnssStatus() {
     try {
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            log("GPS: нет разрешения — спутники не отслеживаются");
-            if (gpsStatus != null) gpsStatus.setText("GPS: нет разрешения");
-            return;
+                    log("GPS: нет разрешения — запрашиваю у системы...");
+        if (gpsStatus != null) gpsStatus.setText("GPS: запрашиваю разрешение...");
+        requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 777);
+        return;
         }
         gnssLm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
         if (gnssLm == null) return;
