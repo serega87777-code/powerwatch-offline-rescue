@@ -87,10 +87,10 @@ public class AutoSyncWorker extends Worker {
 
         // Тик живой сводки: только обновляет полоску и отсчёт, к часам не подключается.
         if (kind.equals("livetick")) {
-    Weather.refreshNow(app);      // <-- Эта строка обновляет погоду
-    safePublishWithWeather(app);          // <-- Эта строка обновляет уведомление
-    return Result.success();
-}
+            Weather.refreshNow(app);
+            safePublishWithWeather(app);
+            return Result.success();
+        }
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
@@ -199,6 +199,7 @@ public class AutoSyncWorker extends Worker {
         boolean skipWalled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("skip_walled", false);
         boolean nightRun = kind != null && kind.startsWith("страховка");
+        final Set<String> toSync;
         if (skipWalled && !nightRun) {
             List<String> kept = new ArrayList<>();
             for (String m : macs) {
@@ -212,30 +213,32 @@ public class AutoSyncWorker extends Worker {
                 LogStore.add(app, "Автосинк: после фильтра не осталось часов, прогон пропущен");
                 return Result.success();
             }
-            macs = new HashSet<>(kept);
+            toSync = new HashSet<>(kept);
+        } else {
+            toSync = new HashSet<>(macs);
         }
 
-        LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
+        LogStore.add(app, "Автосинк: в очереди " + toSync.size() + " час(ов)");
 
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] anyOk = {false};
         Handler main = new Handler(Looper.getMainLooper());
-final SyncEngine engine = SyncEngine.get(app);
-main.post(() -> {
-    if (engine.isBusy()) {
-        LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
-        latch.countDown();
-        return;
-    }
-    final SyncEngine.Listener prev = engine.getListener();
-    engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
-    engine.clearQueue();
-    for (String m : macs) engine.queueMac(m);
-    engine.startQueue(true);
-});
-if (engine.isBusy()) {
-    return Result.success();
-}
+        final SyncEngine engine = SyncEngine.get(app);
+        main.post(() -> {
+            if (engine.isBusy()) {
+                LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
+                latch.countDown();
+                return;
+            }
+            final SyncEngine.Listener prev = engine.getListener();
+            engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
+            engine.clearQueue();
+            for (String m : toSync) engine.queueMac(m);
+            engine.startQueue(true);
+        });
+        if (engine.isBusy()) {
+            return Result.success();
+        }
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
@@ -415,7 +418,6 @@ if (engine.isBusy()) {
     /** Публикует/обновляет постоянное уведомление-сводку «Солнце».
      *  Заголовок — ближайшее событие одним словом («Восход»/«Закат») для капсулы,
      *  первая строка — времена восхода и заката, вторая — отсчёт и прогресс дня/ночи. */
-        // ВСТАВЛЯТЬ ПЕРЕД public static void publishSunLive(Context ctx) {
     private static void safePublishWithWeather(Context ctx) {
         // Сначала обновляем погоду (если класс Weather существует)
         Weather.refreshNow(ctx);
@@ -778,8 +780,8 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
 
     public static void schedule(Context context, long intervalHours) {
         try {
-    WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
-} catch (Exception ignored) {}
+            WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
+        } catch (Exception ignored) {}
         WorkManager wm = WorkManager.getInstance(context);
         wm.cancelUniqueWork(WORK_NAME);
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
