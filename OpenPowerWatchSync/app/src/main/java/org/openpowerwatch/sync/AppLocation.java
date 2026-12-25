@@ -1,4 +1,4 @@
-пакет org.openpowerwatch.sync;
+package org.openpowerwatch.sync;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -9,17 +9,8 @@ import android.os.Handler;
 import android.os.Looper;
 
 /**
- * Хранить координаты для расчёта восхода/заката.
- * Координаты выбора в SharedPreferences читаются статистическими методами.
- *
- * Логика обновления местоположения:
- * - сначала активируем спутники (GPS): если они показали точку с лучшим шагом —
- * берём её сразу и не ждём больше;
- * - если спутники молчат (помещение, неожиданное появление неба) — по требованию
- * отведенного времени берём точку с сотовых вышек и Wi-Fi (сеть):
- * она грубее, но доступнее;
- * - если вы не сдвинулись дальше MIN_MOVE_M от сохранённой точки —
- * координаты не трогаем: вы находитесь на прежнем месте, данные актуальны.
+ * Хранит координаты для расчёта восхода/заката.
+ * Координаты сохраняются в SharedPreferences, читаются статическими методами.
  */
 public final class AppLocation {
     private static final String PREFS = "app_location";
@@ -33,14 +24,12 @@ public final class AppLocation {
     public static final double DEFAULT_LAT = 55.369;
     public static final double DEFAULT_LON = 39.038;
 
-    /** Точность (м), при которой замер считается хорошим, и ожидание заканчивается сразу. */
+    /** Точность, при которой свежий замер считается достаточным и отдаётся сразу. */
     private static final int GOOD_ACCURACY_M = 30;
-    /** Сколько ждём свежую точку (мс). */
+    /** Сколько ждём свежую точку. */
     private static final long TIMEOUT_MS = 20000;
-    /** Если новая точка ближе к этому расстоянию (м) к сохранённой — координаты не обновляются. */
-    private static final int MIN_MOVE_M = 250;
 
-    /** Вызов один раз при запуске приложения. */
+    /** Вызвать один раз при старте приложения. */
     public static void init(Context ctx) {
         appCtx = ctx.getApplicationContext();
     }
@@ -48,12 +37,6 @@ public final class AppLocation {
     private static SharedPreferences prefs() {
         if (appCtx == null) return null;
         return appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-    }
-
-    /** Сохранённые координаты оказались с запасными (кэш ещё пуст). */
-    private static boolean isDefaultSaved() {
-        двойной dLat = getLatitude(), dLon = getLongitude();
-        return Math.abs(dLat - DEFAULT_LAT) + Math.abs(dLon - DEFAULT_LON) < 0.000001;
     }
 
     /** Широта: сохранённая или запасная. */
@@ -79,10 +62,10 @@ public final class AppLocation {
                 .apply();
     }
 
-    /** Тихо обновляет координаты из кэш-системы (без запроса разрешения). */
+    /** Тихо обновляет координаты из кэша системы (без запроса разрешения). */
     public static void autoRefresh(Context ctx) {
         try {
-            если (android.os.Build.VERSION.SDK_INT >= 23
+            if (android.os.Build.VERSION.SDK_INT >= 23
                     && ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 return;
@@ -91,43 +74,33 @@ public final class AppLocation {
                     (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) return;
             Location best = bestLastKnown(lm);
-            if (best == null) return;
-
-            boolean savedIsDefault = isDefaultSaved();
-            float[] dist = new float[1];
-            Location.distanceBetween(getLatitude(), getLongitude(),
-                    best.getLatitude(), best.getLongitude(), dist);
-            boolean movedEnough = savedIsDefault || dist[0] >= MIN_MOVE_M;
-            логическое значение bestIsBetter = movedEnough
-                    && (savedIsDefault || best.getAccuracy() <= GOOD_ACCURACY_M);
-            LogStore.add(ctx, "AppLocation: autoRefresh "
-                    + (bestIsBetter ? "обновил"
-                        : (movedEnough ? "пропустил (кэш грубее)"
-                            : "пропустил (сдвиг меньше" + MIN_MOVE_M + "м)"))
-                    + " координаты: " + best.getLatitude() + ", " + best.getLongitude()
-                    + " (" + best.getProvider() + ", ±" + Math.round(best.getAccuracy()) + " м)");
-            if (bestIsBetter) save(ctx, best.getLatitude(), best.getLongitude());
+if (best != null) {
+    double dLat = getLatitude(), dLon = getLongitude();
+    double dAcc = Math.abs(dLat - DEFAULT_LAT) + Math.abs(dLon - DEFAULT_LON);
+    boolean savedIsDefault = dAcc < 0.000001;
+    boolean bestIsBetter = best.getAccuracy() <= GOOD_ACCURACY_M || savedIsDefault;
+    LogStore.add(ctx, "AppLocation: autoRefresh " + (bestIsBetter ? "обновил" : "пропустил (кэш грубее)")
+            + " координаты: " + best.getLatitude() + ", " + best.getLongitude()
+            + " (" + best.getProvider() + ", ±" + Math.round(best.getAccuracy()) + " м)");
+    if (bestIsBetter) save(ctx, best.getLatitude(), best.getLongitude());
+}
         } catch (Exception ignored) {
         }
     }
 
     /**
-     * Колбэк запроса новых координат.
-     * note == null — свежий замер со спутника.
-     * примечание != null и координаты не нулевые — отдан кэш, вышки или грубая точка, причина в примечании.
-     * note != null и координаты нулевых — ничего не получено, причина в примечании.
+     * Колбэк запроса свежих координат.
+     * note == null — свежий замер со спутников.
+     * note != null и координаты не нулевые — отдался кэш или грубая точка, причина в note.
+     * note != null и координаты нулевые — ничего не получили, причина в note.
      */
-    публичный интерфейс GpsCallback {
+    public interface GpsCallback {
         void onResult(double lat, double lon, float accuracy, String note);
     }
 
-    /** Запрашивает свежую точку. При успехе сохраните координаты.
-     * Логика: слушаем GPS и сеть до 20 секунд.
-     * - хорошая точка (до 30 м) со спутником — берём сразу;
-     * - хорошая точка от сети — тоже берём (бывает редко);
-     * - спутники молчат — в конце отдаём лучшее из пойманного (сеть или кэш);
-     * - если сдвиг от сохранённой точки меньше 250 м — координаты не менялись,
-     * обновлять не нужно (данные и так актуальны). */
+    /** Запрашивает свежую GPS-точку. При успехе сохраняет координаты.
+     *  Логика: слушаем GPS и сеть до 60 секунд; хорошую точность (до 30 м)
+     *  отдаём сразу, грубую — копим и в конце отдаём лучшую. */
     public static void requestCurrent(Context ctx, final GpsCallback cb) {
         try {
             boolean fine = android.os.Build.VERSION.SDK_INT < 23
@@ -152,42 +125,26 @@ public final class AppLocation {
             final Location[] best = { null };
             final LocationListener[] listenerBox = new LocationListener[1];
 
-            // Останавливает прослушку и отдает результат (если точка есть)
+            // Останавливает прослушку и отдаёт результат (если точка есть)
             final Runnable finish = new Runnable() {
                 @Override public void run() {
-                    если (done[0]) return;
+                    if (done[0]) return;
                     done[0] = true;
                     handler.removeCallbacksAndMessages(null);
                     try {
                         if (listenerBox[0] != null) lm.removeUpdates(listenerBox[0]);
                     } catch (Exception ignored) {}
-                    Местоположение b = best[0];
-                    если (b == null) вернуть;
-                    boolean fromGps = LocationManager.GPS_PROVIDER.equals(b.getProvider());
-
-                    // Проверка «а надо ли вообще обновлять»: не сдвинулись — не трогаем
-                    если (!isDefaultSaved()) {
-                        float[] dist = new float[1];
-                        Location.distanceBetween(getLatitude(), getLongitude(),
-                                b.getLatitude(), b.getLongitude(), dist);
-                        if (dist[0] < MIN_MOVE_M) {
-                            cb.onResult(getLatitude(), getLongitude(), b.getAccuracy(),
-                                    "сдвиг всего" + Math.round(dist[0])
-                                            + "м — вы на прежнем месте, координаты не менялись");
-                            return;
+                    Location b = best[0];
+                    if (b != null) {
+                        save(ctx, b.getLatitude(), b.getLongitude());
+                        if (b.getAccuracy() <= GOOD_ACCURACY_M) {
+                            cb.onResult(b.getLatitude(), b.getLongitude(),
+                                    b.getAccuracy(), null);
+                        } else {
+                            cb.onResult(b.getLatitude(), b.getLongitude(),
+                                    b.getAccuracy(),
+                                    "точка получена, но грубая (сеть, не спутники)");
                         }
-                    }
-
-                    save(ctx, b.getLatitude(), b.getLongitude());
-                    если (fromGps) {
-                        cb.onResult(b.getLatitude(), b.getLongitude(), b.getAccuracy(),
-                                b.getAccuracy() <= GOOD_ACCURACY_M ? null
-                                        : "точка со спутников, но грубая (±"
-                                            + Math.round(b.getAccuracy()) + " м)");
-                    } else {
-                        cb.onResult(b.getLatitude(), b.getLongitude(), b.getAccuracy(),
-                                "спутники не успели, взяли точку с вышек/сети (±"
-                                        + Math.round(b.getAccuracy()) + " м)");
                     }
                 }
             };
@@ -195,26 +152,10 @@ public final class AppLocation {
             final LocationListener listener = new LocationListener() {
                 @Override public void onLocationChanged(Location loc) {
                     if (done[0] || loc == null) return;
-                    boolean fromGps = LocationManager.GPS_PROVIDER.equals(loc.getProvider());
-                    Местоположение cur = best[0];
-
-                    if (fromGps && loc.getAccuracy() <= GOOD_ACCURACY_M) {
-                        // Отличная спутниковая точка — дальше ждать нечего
+                    if (best[0] == null || loc.getAccuracy() < best[0].getAccuracy()) {
                         best[0] = loc;
-                        finish.run();
-                        return;
                     }
-                    if (cur == null) {
-                        best[0] = loc;
-                    } else {
-                        boolean curGps = LocationManager.GPS_PROVIDER.equals(cur.getProvider());
-                        // Спутниковая точка всегда ценнее сети при равной точности
-                        if ((fromGps && !curGps) || loc.getAccuracy() < cur.getAccuracy()) {
-                            best[0] = loc;
-                        }
-                    }
-                    // Сетевая точка с лучшим достижением тоже достаточна (редко, но бывает)
-                    if (!fromGps && loc.getAccuracy() <= GOOD_ACCURACY_M) finish.run();
+                    if (loc.getAccuracy() <= GOOD_ACCURACY_M) finish.run();
                 }
                 @Override public void onProviderDisabled(String p) {}
                 @Override public void onProviderEnabled(String p) {}
@@ -223,30 +164,30 @@ public final class AppLocation {
             };
             listenerBox[0] = listener;
 
-            логическое значение any = false;
+            boolean any = false;
             try {
                 if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 1f,
-                            слушатель, Looper.getMainLooper());
+                            listener, Looper.getMainLooper());
                     any = true;
                 }
             } catch (Exception ignored) {
             }
             try {
-                если (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 1f,
-                            слушатель, Looper.getMainLooper());
+                            listener, Looper.getMainLooper());
                     any = true;
                 }
             } catch (Exception ignored) {
             }
 
-            если (!any) {
+            if (!any) {
                 Location c = bestLastKnown(lm);
-                если (c != null) {
+                if (c != null) {
                     save(ctx, c.getLatitude(), c.getLongitude());
                     cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
-                            «GPS и сеть выключены, отдана последняя известная точка»);
+                            "GPS и сеть выключены, отдана последняя известная точка");
                 } else {
                     cb.onResult(0, 0, 0, "GPS и сеть выключены, кэша нет");
                 }
@@ -254,8 +195,8 @@ public final class AppLocation {
             }
 
             handler.postDelayed(() -> {
-                если (done[0]) return;
-                если (best[0] != null) {
+                if (done[0]) return;
+                if (best[0] != null) {
                     finish.run();
                     return;
                 }
@@ -265,14 +206,13 @@ public final class AppLocation {
                     if (listenerBox[0] != null) lm.removeUpdates(listenerBox[0]);
                 } catch (Exception ignored) {}
                 Location c = bestLastKnown(lm);
-                если (c != null) {
+                if (c != null) {
                     save(ctx, c.getLatitude(), c.getLongitude());
                     cb.onResult(c.getLatitude(), c.getLongitude(), c.getAccuracy(),
-                            "спутники не пойманы за " + (TIMEOUT_MS / 1000)
-                                    + "с, отдан кэш (последняя известная точка)");
+                  "спутники не пойманы за " + (TIMEOUT_MS / 1000) + " с, отдан кэш (последняя известная точка)");
                 } else {
-                    cb.onResult(0, 0, 0, "За " + (TIMEOUT_MS / 1000)
-                            + "координаты не получены — выйдите на открытое небо");
+                    cb.onResult(0, 0, 0, "За " + (TIMEOUT_MS / 1000) + " с координаты не получены — выйдите на открытое небо");
+
                 }
             }, TIMEOUT_MS);
         } catch (Exception e) {
@@ -286,7 +226,7 @@ public final class AppLocation {
             Location l = lm.getLastKnownLocation(provider);
             if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
         }
-        возвращать лучший результат;
+        return best;
     }
 
     private AppLocation() {}
