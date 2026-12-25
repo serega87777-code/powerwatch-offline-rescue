@@ -313,11 +313,21 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         if (engine != null) engine.setListener(null);
     }
 
-    private void loadLogHistory() {
+        private void loadLogHistory() {
         List<String> history = LogStore.last24h(this);
         if (history.isEmpty()) return;
-        StringBuilder sb = new StringBuilder("— Журнал за последние 24 часа —\n");
-        for (String line : history) sb.append(line).append("\n");
+        // В экран показываем только последние 300 записей — полный журнал
+        // по-прежнему доступен кнопкой «Скопировать журнал».
+        List<String> shown = history.size() > 300
+                ? history.subList(history.size() - 300, history.size()) : history;
+        StringBuilder sb = new StringBuilder();
+        if (history.size() > 300) {
+            sb.append("— Показаны последние 300 из ").append(history.size())
+              .append(" записей (полные — «Скопировать журнал») —\n");
+        } else {
+            sb.append("— Журнал за последние 24 часа —\n");
+        }
+        for (String line : shown) sb.append(line).append("\n");
         logView.append(sb.toString());
     }
 
