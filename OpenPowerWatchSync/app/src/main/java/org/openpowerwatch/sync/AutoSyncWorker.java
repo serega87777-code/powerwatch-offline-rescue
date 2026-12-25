@@ -51,9 +51,6 @@ public class AutoSyncWorker extends Worker {
     private static final String KEY_LAST_MARK = "last_sun_mark";
     private static final int SUN_ALARM_REQ = 1001;
 
-    // Часы, которые живут за стеной и доступны только ночью.
-    private static final String WALLED_MAC = "0C:F3:EE:20:CC:04";
-
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
@@ -87,10 +84,10 @@ public class AutoSyncWorker extends Worker {
 
         // Тик живой сводки: только обновляет полоску и отсчёт, к часам не подключается.
         if (kind.equals("livetick")) {
-            Weather.refreshNow(app);
-            safePublishWithWeather(app);
-            return Result.success();
-        }
+    Weather.refreshNow(app);      // Эта строка обновляет погоду
+    safePublishWithWeather(app);          // Эта строка обновляет уведомление
+    return Result.success();
+}
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
@@ -194,28 +191,25 @@ public class AutoSyncWorker extends Worker {
             return Result.failure();
         }
 
-        // Галочка «не трогать часы за стеной»: CC:04 участвует только
-        // в ночных страховках (01:00 и 06:00), в остальных прогонах — пропускается.
-        boolean skipWalled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getBoolean("skip_walled", false);
+        // Режимы часов: пауза — не трогать вообще; «за стеной» — только
+        // в ночных страховках (01:00 и 06:00); обычный — во всех прогонах.
+        android.content.SharedPreferences sp =
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE);
         boolean nightRun = kind != null && kind.startsWith("страховка");
-        final Set<String> toSync;
-        if (skipWalled && !nightRun) {
-            List<String> kept = new ArrayList<>();
-            for (String m : macs) {
-                if (WALLED_MAC.equalsIgnoreCase(m)) {
-                    LogStore.add(app, "Автосинк: часы за стеной (" + m + ") пропущены — включена галочка");
-                } else {
-                    kept.add(m);
-                }
+        final Set<String> toSync = new HashSet<>();
+        for (String m : macs) {
+            String mode = sp.getString("mode_" + m, "normal");
+            if ("pause".equals(mode)) {
+                LogStore.add(app, "Автосинк: часы " + m + " на паузе — пропущены");
+            } else if ("night".equals(mode) && !nightRun) {
+                LogStore.add(app, "Автосинк: часы " + m + " за стеной (только ночью) — пропущены");
+            } else {
+                toSync.add(m);
             }
-            if (kept.isEmpty()) {
-                LogStore.add(app, "Автосинк: после фильтра не осталось часов, прогон пропущен");
-                return Result.success();
-            }
-            toSync = new HashSet<>(kept);
-        } else {
-            toSync = new HashSet<>(macs);
+        }
+        if (toSync.isEmpty()) {
+            LogStore.add(app, "Автосинк: после фильтра не осталось часов, прогон пропущен");
+            return Result.success();
         }
 
         LogStore.add(app, "Автосинк: в очереди " + toSync.size() + " час(ов)");
@@ -223,22 +217,22 @@ public class AutoSyncWorker extends Worker {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] anyOk = {false};
         Handler main = new Handler(Looper.getMainLooper());
-        final SyncEngine engine = SyncEngine.get(app);
-        main.post(() -> {
-            if (engine.isBusy()) {
-                LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
-                latch.countDown();
-                return;
-            }
-            final SyncEngine.Listener prev = engine.getListener();
-            engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
-            engine.clearQueue();
-            for (String m : toSync) engine.queueMac(m);
-            engine.startQueue(true);
-        });
-        if (engine.isBusy()) {
-            return Result.success();
-        }
+final SyncEngine engine = SyncEngine.get(app);
+main.post(() -> {
+    if (engine.isBusy()) {
+        LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
+        latch.countDown();
+        return;
+    }
+    final SyncEngine.Listener prev = engine.getListener();
+    engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
+    engine.clearQueue();
+    for (String m : toSync) engine.queueMac(m);
+    engine.startQueue(true);
+});
+if (engine.isBusy()) {
+    return Result.success();
+}
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
@@ -780,8 +774,8 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
 
     public static void schedule(Context context, long intervalHours) {
         try {
-            WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
-        } catch (Exception ignored) {}
+    WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
+} catch (Exception ignored) {}
         WorkManager wm = WorkManager.getInstance(context);
         wm.cancelUniqueWork(WORK_NAME);
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
