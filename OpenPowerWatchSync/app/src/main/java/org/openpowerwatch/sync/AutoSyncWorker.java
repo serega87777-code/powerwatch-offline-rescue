@@ -26,8 +26,11 @@ import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +50,9 @@ public class AutoSyncWorker extends Worker {
     private static final String KEY_TIME = "scheduled_time";
     private static final String KEY_LAST_MARK = "last_sun_mark";
     private static final int SUN_ALARM_REQ = 1001;
+
+    // Часы, которые живут за стеной и доступны только ночью.
+    private static final String WALLED_MAC = "0C:F3:EE:20:CC:04";
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
@@ -116,7 +122,7 @@ public class AutoSyncWorker extends Worker {
 
                 LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
                 SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
-                Result r = syncAll();
+                Result r = syncAll(kind);
                 scheduleNextSunSync(app);
                 return r;
             } else {
@@ -131,7 +137,7 @@ public class AutoSyncWorker extends Worker {
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
         Result r;
         try {
-            r = syncAll();
+            r = syncAll(kind);
         } finally {
             setFlag(app, "sync_running", false);
             scheduleNextSunSync(app);
@@ -172,7 +178,7 @@ public class AutoSyncWorker extends Worker {
         return hour < 12 ? "sunrise" : "sunset";
     }
 
-    private Result syncAll() {
+    private Result syncAll(String kind) {
         lastOk = false;
         partialSeen[0] = false;
         Context app = getApplicationContext();
@@ -187,6 +193,28 @@ public class AutoSyncWorker extends Worker {
             LogStore.add(app, "Автосинк: список часов пуст, синк пропущен");
             return Result.failure();
         }
+
+        // Галочка «не трогать часы за стеной»: CC:04 участвует только
+        // в ночных страховках (01:00 и 06:00), в остальных прогонах — пропускается.
+        boolean skipWalled = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("skip_walled", false);
+        boolean nightRun = kind != null && kind.startsWith("страховка");
+        if (skipWalled && !nightRun) {
+            List<String> kept = new ArrayList<>();
+            for (String m : macs) {
+                if (WALLED_MAC.equalsIgnoreCase(m)) {
+                    LogStore.add(app, "Автосинк: часы за стеной (" + m + ") пропущены — включена галочка");
+                } else {
+                    kept.add(m);
+                }
+            }
+            if (kept.isEmpty()) {
+                LogStore.add(app, "Автосинк: после фильтра не осталось часов, прогон пропущен");
+                return Result.success();
+            }
+            macs = new HashSet<>(kept);
+        }
+
         LogStore.add(app, "Автосинк: в очереди " + macs.size() + " час(ов)");
 
         final CountDownLatch latch = new CountDownLatch(1);
