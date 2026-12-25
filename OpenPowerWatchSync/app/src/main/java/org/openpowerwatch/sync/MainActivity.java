@@ -196,6 +196,9 @@ public class MainActivity extends Activity {
     private boolean testsVisible = false;
     
     private boolean gpsWaiting = false;
+    private TextView gpsStatus;
+    private android.location.GnssStatus.Callback gnssCb;
+    private android.location.LocationManager gnssLm;
     private int gpsWaitSec = 0;
     private Runnable gpsWaitTick;
 
@@ -293,6 +296,7 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         
     @Override protected void onDestroy() {
         super.onDestroy();
+        stopGnssStatus();
         uiTick.removeCallbacks(tickRunner);
         uiHook = null;
         if (engine != null) engine.setListener(null);
@@ -345,6 +349,38 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         devicesView.setText(sb.toString());
     }
 
+    private void startGnssStatus() {
+    if (android.os.Build.VERSION.SDK_INT < 24) return;
+    stopGnssStatus();
+    gnssLm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+    if (gnssLm == null) return;
+    gnssCb = new android.location.GnssStatus.Callback() {
+        @Override public void onStarted() {
+            log("GPS: идёт поиск спутников…");
+            if (gpsStatus != null) gpsStatus.setText("GPS: идёт поиск спутников…");
+        }
+        @Override public void onSatelliteStatusChanged(android.location.GnssStatus s) {
+            int total = 0, used = 0;
+            for (int i = 0; i < s.getSatelliteCount(); i++) {
+                if (s.usedInFix(i)) used++;
+                total++;
+            }
+            if (gpsStatus != null) gpsStatus.setText(
+                    "Спутников видно: " + total + " · в фиксе: " + used);
+        }
+        @Override public void onFirstFix(int ttffMillis) {
+            log("GPS: первый фикс за " + (ttffMillis / 1000) + " с");
+        }
+    };
+    gnssLm.registerGnssStatusCallback(gnssCb, null);
+}
+
+private void stopGnssStatus() {
+    if (gnssLm != null && gnssCb != null) {
+        try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
+        gnssLm = null; gnssCb = null;
+    }
+}
     private void refreshSun() {
         if (sunStatus == null) return;
         int p = palette();
@@ -512,6 +548,7 @@ root.addView(syncRow);
             tint(gpsButton, 0xFFD29922);
             setStatus("Запрашиваю координаты…");
             log("GPS: запрос текущих координат...");
+            startGnssStatus();
             gpsWaiting = true;
             gpsWaitSec = 0;
             if (gpsWaitTick != null) uiTick.removeCallbacks(gpsWaitTick);
@@ -530,6 +567,7 @@ root.addView(syncRow);
                 if (err != null && lat == 0 && lon == 0) {
                     fail(err);
                 } else {
+                    if (gpsStatus != null) gpsStatus.setText("GPS: ошибка — " + err);
                     refreshSun();
                     log(String.format(Locale.US, "GPS: %.5f, %.5f (точность %.0f м)%s",
                             lat, lon, acc, err != null ? " — " + err : " — свежий замер, спутники"));
@@ -537,6 +575,7 @@ root.addView(syncRow);
                         setStatus("Свежий замер, точность " + (int) acc + " м");
                     } else {
                         setStatus("Готово (кэш)");
+                        if (gpsStatus != null) gpsStatus.setText("GPS: кэш, спутники не запрашивались");
                     }
                     tint(gpsButton, (err != null && lat == 0 && lon == 0) ? 0xFFF85149 : 0xFF3FB950);
                     uiTick.postDelayed(() -> tint(gpsButton, 0), 5000);
@@ -544,7 +583,10 @@ root.addView(syncRow);
             }));
         });
         root.addView(gpsButton);
-
+        gpsStatus = new TextView(this);
+        gpsStatus.setText("GPS: статус появится после нажатия");
+        root.addView(gpsStatus);
+        
         TextView faceTitle = new TextView(this);
 faceTitle.setText("Циферблаты часов ▸");
 faceTitle.setTextSize(15);
@@ -553,6 +595,7 @@ faceTitle.setPadding(0, dp(12), 0, dp(12));
 root.addView(faceTitle);
 
 LinearLayout faceContainer = new LinearLayout(this);
+if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");
 faceContainer.setOrientation(LinearLayout.VERTICAL);
 faceContainer.setVisibility(View.GONE);
 root.addView(faceContainer);
