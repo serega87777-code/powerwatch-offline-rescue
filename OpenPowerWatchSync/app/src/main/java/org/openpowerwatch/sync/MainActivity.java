@@ -63,9 +63,6 @@ public class MainActivity extends Activity {
     private static final int REQ_FOLDER = 103;
     private static final long RUN_STUCK_MS = 210000;
 
-    /** Часы за стеной: доступны только ночью, при галочке skip_walled не трогаем. */
-    public static final String WALLED_MAC = "0C:F3:EE:20:CC:04";
-
     private TextView status;
     private TextView autoStatus;
     private TextView devicesView;
@@ -75,7 +72,6 @@ public class MainActivity extends Activity {
     private CheckBox autoBox;
     private CheckBox buzzBox;
     private CheckBox dndBox;
-    private CheckBox skipBox;
     private CheckBox cbShowCountdown;
     private SyncEngine engine;
     private String currentMac;
@@ -262,6 +258,17 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         AppLocation.init(this);
         engine = SyncEngine.get(this);
         AppLocation.autoRefresh(this);
+
+        // Перенос старой галочки «за стеной»: она превращается в персональный
+        // режим «только ночью» для CC:04, флаг-старушка удаляется.
+        if (getPrefs().getBoolean("skip_walled", false)) {
+            getPrefs().edit()
+                    .putString("mode_0C:F3:EE:20:CC:04", "night")
+                    .remove("skip_walled")
+                    .apply();
+            log("Перенос: галочка «за стеной» стала режимом «только ночью» для 0C:F3:EE:20:CC:04");
+        }
+
         if (engine != null) {
             engine.setListener(engineListener);
             uiHook = engineListener;
@@ -331,6 +338,66 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         return mask == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
     }
 
+    // ================== РЕЖИМЫ ЧАСОВ ==================
+    // У каждых часов — персональный режим:
+    //   normal — синхронизируется во всех прогонах;
+    //   night  — «за стеной»: достаётся только ночными страховками (01:00 и 06:00);
+    //   pause  — пауза: не трогать ни вручную, ни автоматикой.
+
+    private String watchMode(String mac) {
+        return getPrefs().getString("mode_" + mac, "normal");
+    }
+
+    private String modeName(String mode) {
+        if ("pause".equals(mode)) return "пауза (не трогать вообще)";
+        if ("night".equals(mode)) return "только ночью (за стеной)";
+        return "обычный (синк всегда)";
+    }
+
+    /** Возвращает true и пишет сообщение, если часы не должны синхронизироваться вручную. */
+    private boolean modeBlocksSync(String mac) {
+        String mode = watchMode(mac);
+        if ("pause".equals(mode)) {
+            fail("Часы " + mac + " на паузе — синк пропущен (смените режим в «Режимы часов»)");
+            return true;
+        }
+        if ("night".equals(mode)) {
+            fail("Часы " + mac + " только ночью (за стеной) — синк пропущен");
+            return true;
+        }
+        return false;
+    }
+
+    private void showModeChooser() {
+        Set<String> macs = SyncEngine.savedMacs(this);
+        if (macs.isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
+        final List<String> list = new ArrayList<>(macs);
+        List<String> labels = new ArrayList<>();
+        for (String m : list) labels.add(m + " — " + modeName(watchMode(m)));
+        ArrayAdapter<String> arr = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels);
+        new AlertDialog.Builder(this)
+                .setTitle("Режимы часов: коснитесь, чтобы изменить")
+                .setAdapter(arr, (d, which) -> showModePickDialog(list.get(which)))
+                .show();
+    }
+
+    private void showModePickDialog(final String mac) {
+        String[] names = {
+                "Обычный — синк всегда",
+                "Только ночью — за стеной (01:00 и 06:00)",
+                "Пауза — не трогать вообще" };
+        String title = "Режим для " + mac + "\nСейчас: " + modeName(watchMode(mac));
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(names, (d, which) -> {
+                    String mode = which == 1 ? "night" : which == 2 ? "pause" : "normal";
+                    getPrefs().edit().putString("mode_" + mac, mode).apply();
+                    log("Режим " + mac + ": " + modeName(mode));
+                    refreshDevices();
+                })
+                .show();
+    }
+
     private void refreshDevices() {
         if (devicesView == null) return;
         Set<String> macs = SyncEngine.savedMacs(this);
@@ -338,19 +405,19 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
             devicesView.setText("Часы: список пуст");
             return;
         }
-        boolean skipWalled = getPrefs().getBoolean("skip_walled", false);
         StringBuilder sb = new StringBuilder("Часы (").append(macs.size()).append("):");
         boolean busy = engine != null && engine.isBusy();
         for (String m : macs) {
             sb.append("\n• ").append(m);
-            if (skipWalled && WALLED_MAC.equalsIgnoreCase(m)) {
-                sb.append("  → пропущены (галочка)");
-            } else if (SyncEngine.isTimeOnlyMac(this, m)) {
+            if (SyncEngine.isTimeOnlyMac(this, m)) {
                 sb.append("  → только время");
             } else {
                 int f = SyncEngine.faceIndexFor(this, m);
                 if (f >= 0) sb.append("  → ").append(SyncEngine.faceName(f)).append(" (персональный)");
             }
+            String mode = watchMode(m);
+            if ("pause".equals(mode)) sb.append("  → на паузе");
+            else if ("night".equals(mode)) sb.append("  → за стеной (только ночью)");
             if (busy && m.equals(currentMac)) sb.append("  ← подключено сейчас");
         }
         devicesView.setText(sb.toString());
@@ -540,6 +607,7 @@ third.setMargins(dp(2), dp(2), dp(2), dp(2));
 Button syncF056 = styledButton("Синк F0:56", btn, text);
 syncF056.setLayoutParams(third);
 syncF056.setOnClickListener(v -> {
+    if (modeBlocksSync("0C:F3:EE:00:F0:56")) return;
     tint(syncF056, 0xFFD29922); pendingBtn = syncF056;
     engine.clearQueue();
     engine.queueMac("0C:F3:EE:00:F0:56");
@@ -550,14 +618,10 @@ syncRow.addView(syncF056);
 Button syncCC04 = styledButton("Синк CC:04", btn, text);
 syncCC04.setLayoutParams(third);
 syncCC04.setOnClickListener(v -> {
-    if (getPrefs().getBoolean("skip_walled", false)) {
-        fail("Часы за стеной скрыты галочкой — снимите её, чтобы синхронизировать CC:04");
-        log("Отказ: «Синк CC:04» заблокирован галочкой");
-        return;
-    }
+    if (modeBlocksSync("0C:F3:EE:20:CC:04")) return;
     tint(syncCC04, 0xFFD29922); pendingBtn = syncCC04;
     engine.clearQueue();
-    engine.queueMac(WALLED_MAC);
+    engine.queueMac("0C:F3:EE:20:CC:04");
     engine.startQueue(false);
 });
 syncRow.addView(syncCC04);
@@ -597,7 +661,7 @@ root.addView(syncRow);
                             lat, lon, acc, err != null ? " — " + err : " — свежий замер, спутники"));
                        if (err == null) {
         setStatus("Свежий замер, точность " + (int) acc + " м");
-           if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");
+           if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");  // ← сюда
     } else {
                         setStatus("Готово (кэш)");
                         if (gpsStatus != null) gpsStatus.setText("GPS: кэш, спутники не запрашивались");
@@ -640,6 +704,10 @@ refreshFaceButtons();
 Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
 assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
 faceContainer.addView(assignFaceButton);
+
+Button modesButton = styledButton("Режимы часов (пауза / за стеной)", btn, text);
+modesButton.setOnClickListener(v -> showModeChooser());
+faceContainer.addView(modesButton);
 
 faceTitle.setOnClickListener(v ->
     faceContainer.setVisibility(faceContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
@@ -720,20 +788,6 @@ faceTitle.setOnClickListener(v ->
                    : "Уважение Не беспокоить выключено");
         });
         root.addView(dndBox);
-
-        skipBox = new CheckBox(this);
-        skipBox.setText("Не трогать часы за стеной (CC:04)");
-        skipBox.setTextColor(text);
-        skipBox.setButtonTintList(ColorStateList.valueOf(dim));
-        skipBox.setChecked(getPrefs().getBoolean("skip_walled", false));
-        skipBox.setOnCheckedChangeListener((b, on) -> {
-            getPrefs().edit().putBoolean("skip_walled", on).apply();
-            log(on ? "Часы за стеной исключены: ручные кнопки и автосинк их не трогают (кроме ночных страховок 01:00 и 06:00)"
-                   : "Часы за стеной снова участвуют во всех прогонах");
-            refreshDevices();
-        });
-        root.addView(skipBox);
-
         cbShowCountdown = new CheckBox(this);
 cbShowCountdown.setText("Показывать отсчет в шторке");
 cbShowCountdown.setPadding(0, 16, 0, 16);
@@ -993,13 +1047,12 @@ outer.addView(root);
             JSONObject prefs = new JSONObject();
             prefs.put("autosync", getPrefs().getBoolean("autosync", false));
             prefs.put("vibrate_on_sync", getPrefs().getBoolean("vibrate_on_sync", true));
-            prefs.put("respect_dnd_watch", getPrefs().getBoolean("respect_dnd_watch", false));
-            prefs.put("skip_walled", getPrefs().getBoolean("skip_walled", false));
             prefs.put("show_countdown", getPrefs().getBoolean("show_countdown", true));
             prefs.put("face_index", getPrefs().getInt("face_index", 1));
             for (String m : SyncEngine.savedMacs(this)) {
                 int f = SyncEngine.faceIndexFor(this, m);
                 if (f >= 0) prefs.put("face_" + m, f);
+                prefs.put("mode_" + m, watchMode(m));
             }
             String lastMac = getPrefs().getString("last_mac", "");
             if (!lastMac.isEmpty()) prefs.put("last_mac", lastMac);
@@ -1041,20 +1094,18 @@ outer.addView(root);
                 SharedPreferences.Editor ed = getPrefs().edit();
                 if (prefs.has("autosync")) ed.putBoolean("autosync", prefs.optBoolean("autosync", false));
                 if (prefs.has("vibrate_on_sync")) ed.putBoolean("vibrate_on_sync", prefs.optBoolean("vibrate_on_sync", true));
-                if (prefs.has("respect_dnd_watch")) ed.putBoolean("respect_dnd_watch", prefs.optBoolean("respect_dnd_watch", false));
-                if (prefs.has("skip_walled")) ed.putBoolean("skip_walled", prefs.optBoolean("skip_walled", false));
                 if (prefs.has("show_countdown")) ed.putBoolean("show_countdown", prefs.optBoolean("show_countdown", true));
                 if (prefs.has("face_index")) ed.putInt("face_index", prefs.optInt("face_index", 1));
                 if (prefs.has("last_mac")) ed.putString("last_mac", prefs.optString("last_mac", ""));
                 ed.apply();
                 for (String m : SyncEngine.savedMacs(this)) {
                     if (prefs.has("face_" + m)) SyncEngine.setFaceFor(this, m, prefs.optInt("face_" + m, 1));
+                    if (prefs.has("mode_" + m)) getPrefs().edit()
+                            .putString("mode_" + m, prefs.optString("mode_" + m, "normal")).apply();
                 }
             }
             macInput.setText(getPrefs().getString("last_mac", ""));
             buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
-            dndBox.setChecked(getPrefs().getBoolean("respect_dnd_watch", false));
-            skipBox.setChecked(getPrefs().getBoolean("skip_walled", false));
             autoBox.setChecked(getPrefs().getBoolean("autosync", false));
             refreshFaceButtons();
             refreshDevices();
@@ -1102,11 +1153,7 @@ outer.addView(root);
     private void syncNow() {
         String mac = macInput.getText().toString().trim().toUpperCase(Locale.US);
         if (mac.length() != 17) { fail("Сначала выберите устройство или введите MAC"); return; }
-        if (getPrefs().getBoolean("skip_walled", false) && WALLED_MAC.equalsIgnoreCase(mac)) {
-            fail("Часы за стеной скрыты галочкой — снимите её, чтобы синхронизировать CC:04");
-            log("Отказ: «Синхронизировать время» для CC:04 заблокирован галочкой");
-            return;
-        }
+        if (modeBlocksSync(mac)) return;
         engine.clearQueue();
         engine.queueMac(mac);
         engine.startQueue(false);
@@ -1115,19 +1162,17 @@ outer.addView(root);
     private void syncAll() {
         Set<String> macs = SyncEngine.savedMacs(this);
         if (macs.isEmpty()) { fail("Нет сохранённых часов. Сначала нажмите «Сканировать / выбрать часы»."); return; }
-        boolean skipWalled = getPrefs().getBoolean("skip_walled", false);
-        engine.clearQueue();
-        int queued = 0;
+        List<String> queue = new ArrayList<>();
         for (String m : macs) {
-            if (skipWalled && WALLED_MAC.equalsIgnoreCase(m)) {
-                log("Часы за стеной (" + m + ") пропущены — включена галочка");
-                continue;
-            }
-            engine.queueMac(m);
-            queued++;
+            String mode = watchMode(m);
+            if ("pause".equals(mode)) log("Часы " + m + " на паузе — пропущены");
+            else if ("night".equals(mode)) log("Часы " + m + " за стеной (только ночью) — пропущены");
+            else queue.add(m);
         }
-        if (queued == 0) { fail("Все часы скрыты галочкой — снимите её, чтобы синхронизировать"); return; }
-        log("Синхронизация " + queued + " час(ов)...");
+        if (queue.isEmpty()) { fail("Все часы вне очереди (пауза или «за стеной»)"); return; }
+        engine.clearQueue();
+        for (String m : queue) engine.queueMac(m);
+        log("Синхронизация " + queue.size() + " час(ов)...");
         engine.startQueue(true);
     }
 
