@@ -381,9 +381,12 @@ private void startGnssStatus() {
         gnssLm.registerGnssStatusCallback(gnssCb, null);
     } catch (Throwable t) {
         log("GPS: слушатель не запустился: " + t);
-        stopGnssStatus();
+        private void stopGnssStatus() {
+    if (gnssLm != null && gnssCb != null) {
+        try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
+        gnssLm = null; gnssCb = null;
     }
-    }
+        }
 
     private void refreshSun() {
         if (sunStatus == null) return;
