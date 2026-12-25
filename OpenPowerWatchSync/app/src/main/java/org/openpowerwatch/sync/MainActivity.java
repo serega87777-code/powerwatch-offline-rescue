@@ -383,7 +383,8 @@ private void startGnssStatus() {
         log("GPS: слушатель не запустился: " + t);
         stopGnssStatus();
     }
-)
+    }
+
     private void refreshSun() {
         if (sunStatus == null) return;
         int p = palette();
