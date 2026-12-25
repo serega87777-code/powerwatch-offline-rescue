@@ -348,39 +348,42 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         }
         devicesView.setText(sb.toString());
     }
-
-    private void startGnssStatus() {
+private void startGnssStatus() {
     if (android.os.Build.VERSION.SDK_INT < 24) return;
     stopGnssStatus();
-    gnssLm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
-    if (gnssLm == null) return;
-    gnssCb = new android.location.GnssStatus.Callback() {
-        @Override public void onStarted() {
-            log("GPS: идёт поиск спутников…");
-            if (gpsStatus != null) gpsStatus.setText("GPS: идёт поиск спутников…");
+    try {
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            log("GPS: нет разрешения — спутники не отслеживаются");
+            if (gpsStatus != null) gpsStatus.setText("GPS: нет разрешения");
+            return;
         }
-        @Override public void onSatelliteStatusChanged(android.location.GnssStatus s) {
-            int total = 0, used = 0;
-            for (int i = 0; i < s.getSatelliteCount(); i++) {
-                if (s.usedInFix(i)) used++;
-                total++;
+        gnssLm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (gnssLm == null) return;
+        gnssCb = new android.location.GnssStatus.Callback() {
+            @Override public void onStarted() {
+                log("GPS: идёт поиск спутников…");
+                if (gpsStatus != null) gpsStatus.setText("GPS: идёт поиск спутников…");
             }
-            if (gpsStatus != null) gpsStatus.setText(
-                    "Спутников видно: " + total + " · в фиксе: " + used);
-        }
-        @Override public void onFirstFix(int ttffMillis) {
-            log("GPS: первый фикс за " + (ttffMillis / 1000) + " с");
-        }
-    };
-    gnssLm.registerGnssStatusCallback(gnssCb, null);
-}
-
-private void stopGnssStatus() {
-    if (gnssLm != null && gnssCb != null) {
-        try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
-        gnssLm = null; gnssCb = null;
+            @Override public void onSatelliteStatusChanged(android.location.GnssStatus s) {
+                int total = 0, used = 0;
+                for (int i = 0; i < s.getSatelliteCount(); i++) {
+                    if (s.usedInFix(i)) used++;
+                    total++;
+                }
+                if (gpsStatus != null) gpsStatus.setText(
+                        "Спутников видно: " + total + " · в фиксе: " + used);
+            }
+            @Override public void onFirstFix(int ttffMillis) {
+                log("GPS: первый фикс за " + (ttffMillis / 1000) + " с");
+            }
+        };
+        gnssLm.registerGnssStatusCallback(gnssCb, null);
+    } catch (Throwable t) {
+        log("GPS: слушатель не запустился: " + t);
+        stopGnssStatus();
     }
-}
+)
     private void refreshSun() {
         if (sunStatus == null) return;
         int p = palette();
