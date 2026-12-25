@@ -566,14 +566,15 @@ root.addView(syncRow);
                 if (gpsWaitTick != null) uiTick.removeCallbacks(gpsWaitTick);
                 if (err != null && lat == 0 && lon == 0) {
                     fail(err);
-                } else {
                     if (gpsStatus != null) gpsStatus.setText("GPS: ошибка — " + err);
+                } else {
                     refreshSun();
                     log(String.format(Locale.US, "GPS: %.5f, %.5f (точность %.0f м)%s",
                             lat, lon, acc, err != null ? " — " + err : " — свежий замер, спутники"));
-                    if (err == null) {
-                        setStatus("Свежий замер, точность " + (int) acc + " м");
-                    } else {
+                       if (err == null) {
+        setStatus("Свежий замер, точность " + (int) acc + " м");
+           if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");  // ← сюда
+    } else {
                         setStatus("Готово (кэш)");
                         if (gpsStatus != null) gpsStatus.setText("GPS: кэш, спутники не запрашивались");
                     }
@@ -595,7 +596,6 @@ faceTitle.setPadding(0, dp(12), 0, dp(12));
 root.addView(faceTitle);
 
 LinearLayout faceContainer = new LinearLayout(this);
-if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");
 faceContainer.setOrientation(LinearLayout.VERTICAL);
 faceContainer.setVisibility(View.GONE);
 root.addView(faceContainer);
