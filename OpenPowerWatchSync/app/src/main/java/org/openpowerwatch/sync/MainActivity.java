@@ -348,6 +348,13 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         }
         devicesView.setText(sb.toString());
     }
+    private void stopGnssStatus() {
+    if (gnssLm != null && gnssCb != null) {
+        try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
+        gnssLm = null; gnssCb = null;
+    }
+}
+
 private void startGnssStatus() {
     if (android.os.Build.VERSION.SDK_INT < 24) return;
     stopGnssStatus();
@@ -381,12 +388,9 @@ private void startGnssStatus() {
         gnssLm.registerGnssStatusCallback(gnssCb, null);
     } catch (Throwable t) {
         log("GPS: слушатель не запустился: " + t);
-        private void stopGnssStatus() {
-    if (gnssLm != null && gnssCb != null) {
-        try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
-        gnssLm = null; gnssCb = null;
-    }
-        }
+       stopGnssStatus();
+}
+}
 
     private void refreshSun() {
         if (sunStatus == null) return;
