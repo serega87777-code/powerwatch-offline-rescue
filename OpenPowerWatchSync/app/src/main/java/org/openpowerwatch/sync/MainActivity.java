@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     private TextView devicesView;
     private TextView sunStatus;
     private TextView logView;
+    private TextView logTitle;
+    private ScrollView logScroll;
+    private boolean logExpanded = false;
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
@@ -927,16 +930,26 @@ public class MainActivity extends Activity {
         autoStatus.setTextSize(15);
         root.addView(autoStatus);
 
+        // Журнал: тот же шрифт и цвет, что были. По нажатию на заголовок окно
+        // разворачивается почти на весь экран — текст поднимается к верхней
+        // части экрана, удобно для скриншотов. Ещё нажатие — сворачивает.
+        logTitle = new TextView(this);
+        logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
+        logTitle.setTextSize(15);
+        logTitle.setTextColor(text);
+        logTitle.setPadding(0, dp(4), 0, dp(4));
+        root.addView(logTitle);
+
         logView = new TextView(this);
         logView.setTextSize(13);
         logView.setTextColor(dim);
-        // Окно журнала со своей прокруткой. Ловушка жеста: пока палец на окне
-        // журнала, внешняя прокрутка экрана жест не перехватывает — иначе
-        // листается вся страница, а журнал остаётся на месте.
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.TRANSPARENT);
-        scroll.addView(logView);
-        scroll.setOnTouchListener((v, event) -> {
+
+        logScroll = new ScrollView(this);
+        logScroll.setBackgroundColor(Color.TRANSPARENT);
+        logScroll.addView(logView);
+        // Ловушка жеста: пока палец на окне журнала, внешняя прокрутка экрана
+        // жест не перехватывает — иначе листается вся страница, а журнал нет.
+        logScroll.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == android.view.MotionEvent.ACTION_DOWN) {
                 v.getParent().requestDisallowInterceptTouchEvent(true);
@@ -946,7 +959,23 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(240)));
+        root.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(240)));
+
+        logTitle.setOnClickListener(v -> {
+            logExpanded = !logExpanded;
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+            lp.height = logExpanded
+                    ? (int) (getResources().getDisplayMetrics().heightPixels * 0.82f)
+                    : dp(240);
+            logScroll.setLayoutParams(lp);
+            logTitle.setText(logExpanded
+                    ? "Журнал ▾ (нажмите — свернуть)"
+                    : "Журнал ▸ (нажмите — развернуть на весь экран)");
+            if (logExpanded) {
+                // При развороте сразу показываем свежие записи (низ журнала).
+                logScroll.post(() -> logScroll.scrollTo(0, logScroll.getChildAt(0).getHeight()));
+            }
+        });
 
         ScrollView outer = new ScrollView(this);
         outer.addView(root);
