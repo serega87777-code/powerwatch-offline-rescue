@@ -85,13 +85,13 @@ public class AutoSyncWorker extends Worker {
 
         // Тик живой сводки: только обновляет полоску и отсчёт, к часам не подключается.
         if (kind.equals("livetick")) {
-    Weather.refreshNow(app);      // Эта строка обновляет погоду
-    safePublishWithWeather(app);          // Эта строка обновляет уведомление
-    // Погодная вибро-отметка: прогноз обновился — переносим будильник,
-    // если обещанное время дождя/снега сдвинулось или отменилось.
-    scheduleNextWeatherAlarm(app);
-    return Result.success();
-}
+            Weather.refreshNow(app);      // Эта строка обновляет погоду
+            safePublishWithWeather(app);  // Эта строка обновляет уведомление
+            // Погодная вибро-отметка: прогноз обновился — переносим будильник,
+            // если обещанное время дождя/снега сдвинулось или отменилось.
+            scheduleNextWeatherAlarm(app);
+            return Result.success();
+        }
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
@@ -120,7 +120,6 @@ public class AutoSyncWorker extends Worker {
                 }
             }
             if (vibeOn) {
-
                 LogStore.add(app, "Вибро-отметка (" + label + "): команда на часы");
                 SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
                 Result r = syncAll(kind);
@@ -221,22 +220,22 @@ public class AutoSyncWorker extends Worker {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] anyOk = {false};
         Handler main = new Handler(Looper.getMainLooper());
-final SyncEngine engine = SyncEngine.get(app);
-main.post(() -> {
-    if (engine.isBusy()) {
-        LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
-        latch.countDown();
-        return;
-    }
-    final SyncEngine.Listener prev = engine.getListener();
-    engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
-    engine.clearQueue();
-    for (String m : toSync) engine.queueMac(m);
-    engine.startQueue(true);
-});
-if (engine.isBusy()) {
-    return Result.success();
-}
+        final SyncEngine engine = SyncEngine.get(app);
+        main.post(() -> {
+            if (engine.isBusy()) {
+                LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
+                latch.countDown();
+                return;
+            }
+            final SyncEngine.Listener prev = engine.getListener();
+            engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
+            engine.clearQueue();
+            for (String m : toSync) engine.queueMac(m);
+            engine.startQueue(true);
+        });
+        if (engine.isBusy()) {
+            return Result.success();
+        }
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
@@ -426,14 +425,14 @@ if (engine.isBusy()) {
     public static void publishSunLive(Context ctx) {
         android.content.SharedPreferences sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE);
         boolean show = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        .getBoolean("show_countdown", true);
-if (!show) {
-    try {
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) nm.cancel(LIVE_NOTIF_ID);
-    } catch (Exception ignored) {}
-    return;
-}
+                .getBoolean("show_countdown", true);
+        if (!show) {
+            try {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(LIVE_NOTIF_ID);
+            } catch (Exception ignored) {}
+            return;
+        }
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null || !nm.areNotificationsEnabled()) return;
@@ -511,7 +510,7 @@ if (!show) {
         String line2 = in.toString();
         if (pct >= 0) line2 += " · " + (day ? "день" : "ночь") + " " + pct + "%";
         String w = Weather.cached(ctx);
-if (w != null && !w.isEmpty()) line2 += " · " + w;
+        if (w != null && !w.isEmpty()) line2 += " · " + w;
         String full = base + "\n" + line2;
 
         Notification.Builder b;
@@ -614,9 +613,9 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
                 .setInputData(data)
                 .build();
         WorkManager.getInstance(context).enqueueUniqueWork(
-        BG_TEST_WORK_NAME,
-        ExistingWorkPolicy.REPLACE,
-        request);
+                BG_TEST_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request);
         LogStore.add(context, "Фоно-тест: задача на вибрацию через 60 секунд");
     }
 
@@ -811,7 +810,7 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
                 + (exact ? " (точный)" : " (неточный — разрешите точные будильники)"));
     }
 
-        private static PendingIntent sunPendingIntent(Context context, long eventTime) {
+    private static PendingIntent sunPendingIntent(Context context, long eventTime) {
         Intent i = new Intent(context, SunAlarmReceiver.class).putExtra(KEY_TIME, eventTime);
         return PendingIntent.getBroadcast(context, SUN_ALARM_REQ, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -880,8 +879,8 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
 
     public static void schedule(Context context, long intervalHours) {
         try {
-    WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
-} catch (Exception ignored) {}
+            WorkManager.getInstance(context).cancelUniqueWork(BG_TEST_WORK_NAME);
+        } catch (Exception ignored) {}
         WorkManager wm = WorkManager.getInstance(context);
         wm.cancelUniqueWork(WORK_NAME);
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
