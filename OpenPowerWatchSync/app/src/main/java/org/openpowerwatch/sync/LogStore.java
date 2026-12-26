@@ -14,11 +14,14 @@ import java.util.List;
 import java.util.Locale;
 
 /** Постоянный журнал: записи с меткой времени живут 24 часа и затем удаляются.
- *  При достижении 400 записей журнал сбрасывается в файл на SD (SAF)
- *  и из памяти остаются только последние 20 записей. */
+ *  При достижении 300 записей журнал сбрасывается в файл на SD (SAF)
+ *  и из памяти остаются только последние 20 записей.
+ *  При экспорте каждая запись выпрямляется в одну строку, поэтому
+ *  файл журнала занимает не больше ~300 строк и целиком помещается
+ *  во вложение чата. */
 public final class LogStore {
     private static final long RETENTION_MS = 24L * 60 * 60 * 1000;
-    private static final int PART_SIZE = 400;
+    private static final int PART_SIZE = 300;
     private static final int KEEP_AFTER_PART = 20;
 
     private LogStore() {}
@@ -58,7 +61,9 @@ public final class LogStore {
         } catch (Exception ignored) {}
     }
 
-    /** Возвращает записи за последние 24 часа, свежие сверху. */
+    /** Возвращает записи за последние 24 часа, свежие сверху.
+     *  Многострочные записи (например, стектрейсы) выпрямляются в одну строку,
+     *  чтобы файл журнала был компактным и целиком уходил во вложение. */
     public static List<String> last24h(Context c) {
         List<String> out = new ArrayList<>();
         try {
@@ -70,7 +75,8 @@ public final class LogStore {
                 if (o == null) continue;
                 long t = o.optLong("t", 0);
                 if (now - t > RETENTION_MS) continue;
-                out.add(fmt.format(new Date(t)) + "  " + o.optString("m", ""));
+                String msg = o.optString("m", "").replace("\r", "").replace("\n", " | ");
+                out.add(fmt.format(new Date(t)) + "  " + msg);
             }
         } catch (Exception ignored) {}
         Collections.reverse(out);
