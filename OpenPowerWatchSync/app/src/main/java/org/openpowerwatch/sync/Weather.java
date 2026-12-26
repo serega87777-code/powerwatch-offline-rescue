@@ -144,43 +144,43 @@ public final class Weather {
                                 text = text + " · через час " + nextText.toLowerCase(Locale.getDefault());
                             }
                         }
-                    }
 
-                    // Планирование вибро-отметки на начало осадков.
-                    // Смотрим ближайшие 2 часа вперёд. Если осадки уже идут
-                    // сейчас - ничего не планируем (пользователь и так видит).
-                    if (!nowWet) {
-                        long vibeAt = 0L;
-                        String vibeKind = null;
-                        for (int i = idx; i < codes.length() && i <= idx + 2; i++) {
-                            int hCode = codes.optInt(i, -1);
-                            double hPrecip = precs != null ? precs.optDouble(i, 0.0) : 0.0;
-                            if (isPrecip(hCode, hPrecip)) {
-                                long t = parseIsoTime(times.optString(i, ""));
-                                if (t > System.currentTimeMillis()) {
-                                    vibeAt = t;
-                                    vibeKind = describe(hCode, hPrecip);
+                        // Планирование вибро-отметки на начало осадков.
+                        // Смотрим ближайшие 2 часа вперёд. Если осадки уже идут
+                        // сейчас - ничего не планируем (пользователь и так видит).
+                        if (!nowWet) {
+                            long vibeAt = 0L;
+                            String vibeKind = null;
+                            for (int i = idx; i < codes.length() && i <= idx + 2; i++) {
+                                int hCode = codes.optInt(i, -1);
+                                double hPrecip = precs != null ? precs.optDouble(i, 0.0) : 0.0;
+                                if (isPrecip(hCode, hPrecip)) {
+                                    long t = parseIsoTime(times.optString(i, ""));
+                                    if (t > System.currentTimeMillis()) {
+                                        vibeAt = t;
+                                        vibeKind = describe(hCode, hPrecip);
+                                    }
+                                    break; // только ПЕРВОЕ наступление осадков
                                 }
-                                break; // только ПЕРВОЕ наступление осадков
                             }
-                        }
-                        if (vibeAt > 0L) {
-                            if (sp.getLong(KEY_VIBE_AT, 0L) != vibeAt) {
-                                sp.edit().putLong(KEY_VIBE_AT, vibeAt).apply();
-                                SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
-                                LogStore.add(ctx, "Weather: осадки (" + vibeKind
-                                        + ") обещаны в " + fmt.format(new Date(vibeAt))
-                                        + " — вибро-отметка часов запланирована");
+                            if (vibeAt > 0L) {
+                                if (sp.getLong(KEY_VIBE_AT, 0L) != vibeAt) {
+                                    sp.edit().putLong(KEY_VIBE_AT, vibeAt).apply();
+                                    SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
+                                    LogStore.add(ctx, "Weather: осадки (" + vibeKind
+                                            + ") обещаны в " + fmt.format(new Date(vibeAt))
+                                            + " — вибро-отметка часов запланирована");
+                                }
+                            } else {
+                                if (sp.contains(KEY_VIBE_AT)) {
+                                    sp.edit().remove(KEY_VIBE_AT).apply();
+                                    LogStore.add(ctx, "Weather: осадки из прогноза ушли — вибро-отметка отменена");
+                                }
                             }
                         } else {
                             if (sp.contains(KEY_VIBE_AT)) {
                                 sp.edit().remove(KEY_VIBE_AT).apply();
-                                LogStore.add(ctx, "Weather: осадки из прогноза ушли — вибро-отметка отменена");
                             }
-                        }
-                    } else {
-                        if (sp.contains(KEY_VIBE_AT)) {
-                            sp.edit().remove(KEY_VIBE_AT).apply();
                         }
                     }
                 }
