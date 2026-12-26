@@ -568,6 +568,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    private LinearLayout.LayoutParams checkboxLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        return lp;
+    }
+
     private void buildUi() {
         int p = palette();
         int bg = C[p][BG], input = C[p][INPUT], btn = C[p][BTN], text = C[p][TEXT], dim = C[p][DIM];
@@ -779,7 +786,7 @@ public class MainActivity extends Activity {
                 log("Автосинк выключен");
             }
         });
-        root.addView(autoBox);
+        root.addView(autoBox, checkboxLp());
 
         buzzBox = new CheckBox(this);
         buzzBox.setText("Вибрация при автосинке (телефон)");
@@ -792,7 +799,7 @@ public class MainActivity extends Activity {
             getPrefs().edit().putBoolean("vibrate_on_sync", on).apply();
             log(on ? "Вибрация при автосинке включена" : "Вибрация при автосинке выключена");
         });
-        root.addView(buzzBox);
+        root.addView(buzzBox, checkboxLp());
 
         dndBox = new CheckBox(this);
         dndBox.setText("Уважать Не беспокоить (часы)");
@@ -806,11 +813,10 @@ public class MainActivity extends Activity {
             log(on ? "Уважение Не беспокоить включено: часы молчат в тихом режиме"
                    : "Уважение Не беспокоить выключено");
         });
-        root.addView(dndBox);
+        root.addView(dndBox, checkboxLp());
 
         cbShowCountdown = new CheckBox(this);
         cbShowCountdown.setText("Показывать отсчет в шторке");
-        cbShowCountdown.setPadding(0, dp(2), 0, dp(2));
         cbShowCountdown.setTextColor(C[palette()][TEXT]);
         cbShowCountdown.setMinHeight(0);
         cbShowCountdown.setMinimumHeight(0);
@@ -818,7 +824,7 @@ public class MainActivity extends Activity {
         boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
                 .getBoolean("show_countdown", true);
         cbShowCountdown.setChecked(showCountdown);
-        root.addView(cbShowCountdown);
+        root.addView(cbShowCountdown, checkboxLp());
 
         TextView testHeader = new TextView(this);
         testHeader.setText("Тесты вибро ▸");
