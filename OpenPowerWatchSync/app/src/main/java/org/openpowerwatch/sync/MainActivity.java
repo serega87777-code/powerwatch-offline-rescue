@@ -177,10 +177,10 @@ public class MainActivity extends Activity {
     private Button scanButton;
 
     private void tint(Button b, int color) {
-    if (b == null) return;
-    if (color == 0) color = C[palette()][BTN];
-    b.setBackgroundTintList(ColorStateList.valueOf(color));
-}
+        if (b == null) return;
+        if (color == 0) color = C[palette()][BTN];
+        b.setBackgroundTintList(ColorStateList.valueOf(color));
+    }
 
     private Button testSunset;
     private Button testSunrise;
@@ -222,23 +222,23 @@ public class MainActivity extends Activity {
         }
         @Override public void onLog(String s) { log(s); }
         @Override public void onSyncResult(boolean anyOk) {
-    currentMac = null;
-    log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
-    runOnUiThread(() -> {
-        if (pendingBtn == null) return;
-Button b = pendingBtn;
-pendingBtn = null;
-tint(b, anyOk ? 0xFF3FB950 : 0xFFF85149);
-uiTick.postDelayed(() -> tint(b, 0), 5000);
-    });
+            currentMac = null;
+            log("Результат: " + (anyOk ? "ОК" : "ОШИБКА"));
+            runOnUiThread(() -> {
+                if (pendingBtn == null) return;
+                Button b = pendingBtn;
+                pendingBtn = null;
+                tint(b, anyOk ? 0xFF3FB950 : 0xFFF85149);
+                uiTick.postDelayed(() -> tint(b, 0), 5000);
+            });
         }
         @Override public void onScanFinished(Map<String, BluetoothDevice> found) {
-    showDeviceChooser(found);
-    runOnUiThread(() -> {
-        if (scanButton == null) return;
-        tint(scanButton, (found == null || found.isEmpty()) ? 0xFFF85149 : 0xFF3FB950);
-        uiTick.postDelayed(() -> tint(scanButton, 0), 5000);
-    });
+            showDeviceChooser(found);
+            runOnUiThread(() -> {
+                if (scanButton == null) return;
+                tint(scanButton, (found == null || found.isEmpty()) ? 0xFFF85149 : 0xFF3FB950);
+                uiTick.postDelayed(() -> tint(scanButton, 0), 5000);
+            });
         }
     };
 
@@ -252,6 +252,7 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
             showFatalError(t);
         }
     }
+
     private void initApp() {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
@@ -293,16 +294,16 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         uiTick.post(tickRunner);
 
         cbShowCountdown.setOnCheckedChangeListener((buttonView, isChecked) -> {
-    getSharedPreferences("settings", MODE_PRIVATE)
-            .edit().putBoolean("show_countdown", isChecked).apply();
-    // Сервис больше не держим постоянно (иначе Android 14+ убивает приложение).
-    // Сводку обновляет WorkManager (LIVE_TICK каждые 15 минут).
-    android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
-    stopService(serviceIntent);
-    if (isChecked) {
-        AutoSyncWorker.publishSunLive(this);
-    }
-});
+            getSharedPreferences("settings", MODE_PRIVATE)
+                    .edit().putBoolean("show_countdown", isChecked).apply();
+            // Сервис больше не держим постоянно (иначе Android 14+ убивает приложение).
+            // Сводку обновляет WorkManager (LIVE_TICK каждые 15 минут).
+            android.content.Intent serviceIntent = new android.content.Intent(this, ForegroundService.class);
+            stopService(serviceIntent);
+            if (isChecked) {
+                AutoSyncWorker.publishSunLive(this);
+            }
+        });
     }
 
     @Override protected void onDestroy() {
@@ -313,7 +314,7 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         if (engine != null) engine.setListener(null);
     }
 
-        private void loadLogHistory() {
+    private void loadLogHistory() {
         List<String> history = LogStore.last24h(this);
         if (history.isEmpty()) return;
         // В экран показываем только последние 300 записей — полный журнал
@@ -432,50 +433,51 @@ uiTick.postDelayed(() -> tint(b, 0), 5000);
         }
         devicesView.setText(sb.toString());
     }
-    private void stopGnssStatus() {
-    if (gnssLm != null && gnssCb != null) {
-        try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
-        gnssLm = null; gnssCb = null;
-    }
-}
 
-private void startGnssStatus() {
-    if (android.os.Build.VERSION.SDK_INT < 24) return;
-    stopGnssStatus();
-    try {
-        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    log("GPS: нет разрешения — запрашиваю у системы...");
-        if (gpsStatus != null) gpsStatus.setText("GPS: запрашиваю разрешение...");
-        requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 777);
-        return;
+    private void stopGnssStatus() {
+        if (gnssLm != null && gnssCb != null) {
+            try { gnssLm.unregisterGnssStatusCallback(gnssCb); } catch (Throwable ignored) {}
+            gnssLm = null; gnssCb = null;
         }
-        gnssLm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
-        if (gnssLm == null) return;
-        gnssCb = new android.location.GnssStatus.Callback() {
-            @Override public void onStarted() {
-                log("GPS: идёт поиск спутников…");
-                if (gpsStatus != null) gpsStatus.setText("GPS: идёт поиск спутников…");
+    }
+
+    private void startGnssStatus() {
+        if (android.os.Build.VERSION.SDK_INT < 24) return;
+        stopGnssStatus();
+        try {
+            if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                log("GPS: нет разрешения — запрашиваю у системы...");
+                if (gpsStatus != null) gpsStatus.setText("GPS: запрашиваю разрешение...");
+                requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 777);
+                return;
             }
-            @Override public void onSatelliteStatusChanged(android.location.GnssStatus s) {
-                int total = 0, used = 0;
-                for (int i = 0; i < s.getSatelliteCount(); i++) {
-                    if (s.usedInFix(i)) used++;
-                    total++;
+            gnssLm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (gnssLm == null) return;
+            gnssCb = new android.location.GnssStatus.Callback() {
+                @Override public void onStarted() {
+                    log("GPS: идёт поиск спутников…");
+                    if (gpsStatus != null) gpsStatus.setText("GPS: идёт поиск спутников…");
                 }
-                if (gpsStatus != null) gpsStatus.setText(
-                        "Спутников видно: " + total + " · в фиксе: " + used);
-            }
-            @Override public void onFirstFix(int ttffMillis) {
-                log("GPS: первый фикс за " + (ttffMillis / 1000) + " с");
-            }
-        };
-        gnssLm.registerGnssStatusCallback(gnssCb, null);
-    } catch (Throwable t) {
-        log("GPS: слушатель не запустился: " + t);
-       stopGnssStatus();
-}
-}
+                @Override public void onSatelliteStatusChanged(android.location.GnssStatus s) {
+                    int total = 0, used = 0;
+                    for (int i = 0; i < s.getSatelliteCount(); i++) {
+                        if (s.usedInFix(i)) used++;
+                        total++;
+                    }
+                    if (gpsStatus != null) gpsStatus.setText(
+                            "Спутников видно: " + total + " · в фиксе: " + used);
+                }
+                @Override public void onFirstFix(int ttffMillis) {
+                    log("GPS: первый фикс за " + (ttffMillis / 1000) + " с");
+                }
+            };
+            gnssLm.registerGnssStatusCallback(gnssCb, null);
+        } catch (Throwable t) {
+            log("GPS: слушатель не запустился: " + t);
+            stopGnssStatus();
+        }
+    }
 
     private void refreshSun() {
         if (sunStatus == null) return;
@@ -572,7 +574,7 @@ private void startGnssStatus() {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
+        int pad = dp(10);
         root.setPadding(pad, pad, pad, pad);
         root.setBackgroundColor(bg);
 
@@ -609,40 +611,40 @@ private void startGnssStatus() {
         syncAllButton = styledButton("Синк все", btn, text);
         syncAllButton.setOnClickListener(v -> { tint(syncAllButton, 0xFFD29922); pendingBtn = syncAllButton; syncAll(); });
         LinearLayout syncRow = new LinearLayout(this);
-syncRow.setOrientation(LinearLayout.HORIZONTAL);
+        syncRow.setOrientation(LinearLayout.HORIZONTAL);
 
-LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-third.setMargins(dp(2), dp(2), dp(2), dp(2));
+        LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        third.setMargins(dp(2), dp(2), dp(2), dp(2));
 
-Button syncF056 = styledButton("Синк F0:56", btn, text);
-syncF056.setLayoutParams(third);
-syncF056.setOnClickListener(v -> {
-    if (modeBlocksSync("0C:F3:EE:00:F0:56")) return;
-    tint(syncF056, 0xFFD29922); pendingBtn = syncF056;
-    engine.clearQueue();
-    engine.queueMac("0C:F3:EE:00:F0:56");
-    engine.startQueue(false);
-});
-syncRow.addView(syncF056);
+        Button syncF056 = styledButton("Синк F0:56", btn, text);
+        syncF056.setLayoutParams(third);
+        syncF056.setOnClickListener(v -> {
+            if (modeBlocksSync("0C:F3:EE:00:F0:56")) return;
+            tint(syncF056, 0xFFD29922); pendingBtn = syncF056;
+            engine.clearQueue();
+            engine.queueMac("0C:F3:EE:00:F0:56");
+            engine.startQueue(false);
+        });
+        syncRow.addView(syncF056);
 
-Button syncCC04 = styledButton("Синк CC:04", btn, text);
-syncCC04.setLayoutParams(third);
-syncCC04.setOnClickListener(v -> {
-    if (modeBlocksSync("0C:F3:EE:20:CC:04")) return;
-    tint(syncCC04, 0xFFD29922); pendingBtn = syncCC04;
-    engine.clearQueue();
-    engine.queueMac("0C:F3:EE:20:CC:04");
-    engine.startQueue(false);
-});
-syncRow.addView(syncCC04);
+        Button syncCC04 = styledButton("Синк CC:04", btn, text);
+        syncCC04.setLayoutParams(third);
+        syncCC04.setOnClickListener(v -> {
+            if (modeBlocksSync("0C:F3:EE:20:CC:04")) return;
+            tint(syncCC04, 0xFFD29922); pendingBtn = syncCC04;
+            engine.clearQueue();
+            engine.queueMac("0C:F3:EE:20:CC:04");
+            engine.startQueue(false);
+        });
+        syncRow.addView(syncCC04);
 
-syncAllButton.setLayoutParams(third);
-syncRow.addView(syncAllButton);
+        syncAllButton.setLayoutParams(third);
+        syncRow.addView(syncAllButton);
 
-root.addView(syncRow);
+        root.addView(syncRow);
 
-            Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
-            gpsButton.setOnClickListener(v -> {
+        Button gpsButton = styledButton("Моё местоположение (GPS)", btn, text);
+        gpsButton.setOnClickListener(v -> {
             tint(gpsButton, 0xFFD29922);
             setStatus("Запрашиваю координаты…");
             log("GPS: запрос текущих координат...");
@@ -669,10 +671,10 @@ root.addView(syncRow);
                     refreshSun();
                     log(String.format(Locale.US, "GPS: %.5f, %.5f (точность %.0f м)%s",
                             lat, lon, acc, err != null ? " — " + err : " — свежий замер, спутники"));
-                       if (err == null) {
-        setStatus("Свежий замер, точность " + (int) acc + " м");
-           if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");  // ← сюда
-    } else {
+                    if (err == null) {
+                        setStatus("Свежий замер, точность " + (int) acc + " м");
+                        if (gpsStatus != null) gpsStatus.setText("GPS: точность " + (int) acc + " м");
+                    } else {
                         setStatus("Готово (кэш)");
                         if (gpsStatus != null) gpsStatus.setText("GPS: кэш, спутники не запрашивались");
                     }
@@ -687,40 +689,41 @@ root.addView(syncRow);
         root.addView(gpsStatus);
 
         TextView faceTitle = new TextView(this);
-faceTitle.setText("Циферблаты часов ▸");
-faceTitle.setTextSize(15);
-faceTitle.setTextColor(text);
-faceTitle.setPadding(0, dp(12), 0, dp(12));
-root.addView(faceTitle);
+        faceTitle.setText("Циферблаты часов ▸");
+        faceTitle.setTextSize(15);
+        faceTitle.setTextColor(text);
+        faceTitle.setPadding(0, dp(4), 0, dp(4));
+        root.addView(faceTitle);
 
-LinearLayout faceContainer = new LinearLayout(this);
-faceContainer.setOrientation(LinearLayout.VERTICAL);
-faceContainer.setVisibility(View.GONE);
-root.addView(faceContainer);
+        LinearLayout faceContainer = new LinearLayout(this);
+        faceContainer.setOrientation(LinearLayout.VERTICAL);
+        faceContainer.setVisibility(View.GONE);
+        root.addView(faceContainer);
 
-faceButtons = new Button[3];
-for (int i = 0; i < 3; i++) {
-    final int idx = i;
-    faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
-    faceButtons[i].setOnClickListener(v -> {
-        getPrefs().edit().putInt("face_index", idx).apply();
+        faceButtons = new Button[3];
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            faceButtons[i] = styledButton("ЦИФЕРБЛАТ: " + SyncEngine.faceName(i), btn, text);
+            faceButtons[i].setOnClickListener(v -> {
+                getPrefs().edit().putInt("face_index", idx).apply();
+                refreshFaceButtons();
+                log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
+            });
+            faceContainer.addView(faceButtons[i]);
+        }
         refreshFaceButtons();
-        log("Циферблат выбран: " + SyncEngine.faceName(idx) + " (общий, применится при следующем синке)");
-    });
-    faceContainer.addView(faceButtons[i]);
-}
-refreshFaceButtons();
 
-Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
-assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
-faceContainer.addView(assignFaceButton);
+        Button assignFaceButton = styledButton("Назначить циферблат конкретным часам", btn, text);
+        assignFaceButton.setOnClickListener(v -> showFaceAssignDialog());
+        faceContainer.addView(assignFaceButton);
 
-Button modesButton = styledButton("Режимы часов (пауза / за стеной)", btn, text);
-modesButton.setOnClickListener(v -> showModeChooser());
-faceContainer.addView(modesButton);
+        Button modesButton = styledButton("Режимы часов (пауза / за стеной)", btn, text);
+        modesButton.setOnClickListener(v -> showModeChooser());
+        faceContainer.addView(modesButton);
 
-faceTitle.setOnClickListener(v ->
-    faceContainer.setVisibility(faceContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        faceTitle.setOnClickListener(v ->
+            faceContainer.setVisibility(faceContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
             tint(testAutoButton, 0xFFD29922);
@@ -763,6 +766,8 @@ faceTitle.setOnClickListener(v ->
         autoBox.setText("Автосинк каждые 12 часов");
         autoBox.setTextColor(text);
         autoBox.setButtonTintList(ColorStateList.valueOf(dim));
+        autoBox.setMinHeight(0);
+        autoBox.setMinimumHeight(0);
         autoBox.setChecked(getPrefs().getBoolean("autosync", false));
         autoBox.setOnCheckedChangeListener((b, on) -> {
             getPrefs().edit().putBoolean("autosync", on).apply();
@@ -780,6 +785,8 @@ faceTitle.setOnClickListener(v ->
         buzzBox.setText("Вибрация при автосинке (телефон)");
         buzzBox.setTextColor(text);
         buzzBox.setButtonTintList(ColorStateList.valueOf(dim));
+        buzzBox.setMinHeight(0);
+        buzzBox.setMinimumHeight(0);
         buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
         buzzBox.setOnCheckedChangeListener((b, on) -> {
             getPrefs().edit().putBoolean("vibrate_on_sync", on).apply();
@@ -791,6 +798,8 @@ faceTitle.setOnClickListener(v ->
         dndBox.setText("Уважать Не беспокоить (часы)");
         dndBox.setTextColor(text);
         dndBox.setButtonTintList(ColorStateList.valueOf(dim));
+        dndBox.setMinHeight(0);
+        dndBox.setMinimumHeight(0);
         dndBox.setChecked(getPrefs().getBoolean("respect_dnd_watch", false));
         dndBox.setOnCheckedChangeListener((b, on) -> {
             getPrefs().edit().putBoolean("respect_dnd_watch", on).apply();
@@ -798,99 +807,103 @@ faceTitle.setOnClickListener(v ->
                    : "Уважение Не беспокоить выключено");
         });
         root.addView(dndBox);
+
         cbShowCountdown = new CheckBox(this);
-cbShowCountdown.setText("Показывать отсчет в шторке");
-cbShowCountdown.setPadding(0, 16, 0, 16);
-cbShowCountdown.setTextColor(C[palette()][TEXT]);
-cbShowCountdown.setVisibility(View.VISIBLE);
-boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
-        .getBoolean("show_countdown", true);
-cbShowCountdown.setChecked(showCountdown);
-root.addView(cbShowCountdown);
+        cbShowCountdown.setText("Показывать отсчет в шторке");
+        cbShowCountdown.setPadding(0, dp(2), 0, dp(2));
+        cbShowCountdown.setTextColor(C[palette()][TEXT]);
+        cbShowCountdown.setMinHeight(0);
+        cbShowCountdown.setMinimumHeight(0);
+        cbShowCountdown.setVisibility(View.VISIBLE);
+        boolean showCountdown = getSharedPreferences("settings", MODE_PRIVATE)
+                .getBoolean("show_countdown", true);
+        cbShowCountdown.setChecked(showCountdown);
+        root.addView(cbShowCountdown);
+
         TextView testHeader = new TextView(this);
-testHeader.setText("Тесты вибро ▸");
-testHeader.setTextSize(15);
-testHeader.setTextColor(text);
-testHeader.setPadding(0, dp(12), 0, dp(12));
-root.addView(testHeader);
+        testHeader.setText("Тесты вибро ▸");
+        testHeader.setTextSize(15);
+        testHeader.setTextColor(text);
+        testHeader.setPadding(0, dp(4), 0, dp(4));
+        root.addView(testHeader);
 
-LinearLayout testContainer = new LinearLayout(this);
-testContainer.setOrientation(LinearLayout.VERTICAL);
-testContainer.setVisibility(View.GONE);
-root.addView(testContainer);
+        LinearLayout testContainer = new LinearLayout(this);
+        testContainer.setOrientation(LinearLayout.VERTICAL);
+        testContainer.setVisibility(View.GONE);
+        root.addView(testContainer);
 
-testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
-testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
-testContainer.addView(testSunset);
+        testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
+        testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
+        testContainer.addView(testSunset);
 
-testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
-testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
-testContainer.addView(testSunrise);
+        testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
+        testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
+        testContainer.addView(testSunrise);
 
-testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
-testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
-testContainer.addView(testError);
+        testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
+        testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+        testContainer.addView(testError);
 
-testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
-testBgVibe.setOnClickListener(v -> {
-    Vibro.syncPattern(this);
-    AutoSyncWorker.testBackgroundVibe(this);
-});
-testContainer.addView(testBgVibe);
+        testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
+        testBgVibe.setOnClickListener(v -> {
+            Vibro.syncPattern(this);
+            AutoSyncWorker.testBackgroundVibe(this);
+        });
+        testContainer.addView(testBgVibe);
 
-testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
-testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
-testContainer.addView(testColor);
+        testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
+        testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
+        testContainer.addView(testColor);
 
-testHeader.setOnClickListener(v ->
-    testContainer.setVisibility(testContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        testHeader.setOnClickListener(v ->
+            testContainer.setVisibility(testContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
 
         TextView backupHeader = new TextView(this);
-backupHeader.setText("Бэкап и журнал ▸");
-backupHeader.setTextSize(15);
-backupHeader.setTextColor(text);
-backupHeader.setPadding(0, dp(12), 0, dp(12));
-root.addView(backupHeader);
+        backupHeader.setText("Бэкап и журнал ▸");
+        backupHeader.setTextSize(15);
+        backupHeader.setTextColor(text);
+        backupHeader.setPadding(0, dp(4), 0, dp(4));
+        root.addView(backupHeader);
 
-LinearLayout backupContainer = new LinearLayout(this);
-backupContainer.setOrientation(LinearLayout.VERTICAL);
-backupContainer.setVisibility(View.GONE);
-root.addView(backupContainer);
+        LinearLayout backupContainer = new LinearLayout(this);
+        backupContainer.setOrientation(LinearLayout.VERTICAL);
+        backupContainer.setVisibility(View.GONE);
+        root.addView(backupContainer);
 
-exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
-exportButton.setOnClickListener(v -> exportSettings());
-backupContainer.addView(exportButton);
+        exportButton = styledButton("Экспорт настроек (бэкап)", btn, text);
+        exportButton.setOnClickListener(v -> exportSettings());
+        backupContainer.addView(exportButton);
 
-importButton = styledButton("Импорт настроек (восстановить)", btn, text);
-importButton.setOnClickListener(v -> importSettings());
-backupContainer.addView(importButton);
+        importButton = styledButton("Импорт настроек (восстановить)", btn, text);
+        importButton.setOnClickListener(v -> importSettings());
+        backupContainer.addView(importButton);
 
-copyLogButton = styledButton("Скопировать журнал", btn, text);
-copyLogButton.setTextSize(13);
-copyLogButton.setOnClickListener(v -> copyLog());
-backupContainer.addView(copyLogButton);
+        copyLogButton = styledButton("Скопировать журнал", btn, text);
+        copyLogButton.setTextSize(13);
+        copyLogButton.setOnClickListener(v -> copyLog());
+        backupContainer.addView(copyLogButton);
 
-backupFolderButton = styledButton("Папка бэкапа", btn, text);
-backupFolderButton.setOnClickListener(v -> {
-    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-    try {
-        startActivityForResult(intent, REQ_FOLDER);
-    } catch (Exception e) {
-        fail("Не удалось открыть выбор папки: " + e.getMessage());
-    }
-});
-backupContainer.addView(backupFolderButton);
+        backupFolderButton = styledButton("Папка бэкапа", btn, text);
+        backupFolderButton.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            try {
+                startActivityForResult(intent, REQ_FOLDER);
+            } catch (Exception e) {
+                fail("Не удалось открыть выбор папки: " + e.getMessage());
+            }
+        });
+        backupContainer.addView(backupFolderButton);
 
-backupNowButton = styledButton("Бэкап сейчас", btn, text);
-backupNowButton.setOnClickListener(v -> {
-    String r = Backup.runNow(this);
-    log(r);
-    setStatus(r);
-});
-backupContainer.addView(backupNowButton);
+        backupNowButton = styledButton("Бэкап сейчас", btn, text);
+        backupNowButton.setOnClickListener(v -> {
+            String r = Backup.runNow(this);
+            log(r);
+            setStatus(r);
+        });
+        backupContainer.addView(backupNowButton);
 
-backupHeader.setOnClickListener(v ->
-    backupContainer.setVisibility(backupContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        backupHeader.setOnClickListener(v ->
+            backupContainer.setVisibility(backupContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
 
         status = new TextView(this);
         status.setTextSize(18);
@@ -909,9 +922,8 @@ backupHeader.setOnClickListener(v ->
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
-
-ScrollView outer = new ScrollView(this);
-outer.addView(root);
+        ScrollView outer = new ScrollView(this);
+        outer.addView(root);
         setContentView(outer);
 
         if (Build.VERSION.SDK_INT >= 21) {
@@ -993,12 +1005,12 @@ outer.addView(root);
     }
 
     private void toggleTests() {
-    testsVisible = !testsVisible;
-    int vis = testsVisible ? View.VISIBLE : View.GONE;
-    cbShowCountdown.setVisibility(vis);
-    log(testsVisible
-            ? "Галочка отсчёта показана"
-            : "Галочка отсчёта скрыта");
+        testsVisible = !testsVisible;
+        int vis = testsVisible ? View.VISIBLE : View.GONE;
+        cbShowCountdown.setVisibility(vis);
+        log(testsVisible
+                ? "Галочка отсчёта показана"
+                : "Галочка отсчёта скрыта");
     }
 
     private void exportSettings() {
