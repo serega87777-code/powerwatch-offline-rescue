@@ -86,6 +86,27 @@ public class MainActivity extends Activity {
 
     // ================== КРАШ-ОТЧЁТ ==================
 
+    private static final String PREF_CRASH_NOTE = "last_crash_note";
+    private static final String PREF_CRASH_NOTE_SHOWN = "last_crash_note_shown";
+    private static final int CRASH_REMINDERS = 3;
+
+    /** Сжимает текст падения до одной строки: дата и цепочка исключений.
+     *  Хватает 200-300 символов, чтобы опознать причину, — полный стектрейс
+     *  журнал раздувать не должен. */
+    private static String crashSummary(String full) {
+        if (full == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String l : full.split("\n")) {
+            l = l.trim();
+            if (l.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(l);
+            if (sb.length() >= 200) break;
+        }
+        if (sb.length() > 300) sb.setLength(300);
+        return sb.toString();
+    }
+
     private static File crashFile(Context ctx) {
         return new File(ctx.getFilesDir(), "last_crash.txt");
     }
@@ -131,12 +152,12 @@ public class MainActivity extends Activity {
     private void showFatalError(Throwable t) {
         try {
             String trace = android.util.Log.getStackTraceString(t);
+            String prevCrash = readCrash(this);          // читаем ДО записи
             saveCrash(this, "Ошибка при построении экрана:\n" + trace);
             StringBuilder sb = new StringBuilder();
             sb.append("ПРИЛОЖЕНИЕ УПАЛО ПРИ ЗАПУСКЕ\n\n");
             sb.append(trace);
-            String prev = readCrash(this);
-            if (prev != null) sb.append("\n\n— Запись из last_crash.txt —\n").append(prev);
+            if (prevCrash != null) sb.append("\n\n— Запись из last_crash.txt —\n").append(prevCrash);
             TextView tv = new TextView(this);
             tv.setText(sb.toString());
             tv.setTextSize(12);
@@ -289,10 +310,29 @@ public class MainActivity extends Activity {
 
         String prev = readCrash(this);
         if (prev != null) {
-            log("ПРЕДЫДУЩЕЕ ПАДЕНИЕ:\n" + prev);
-            // Чистим именно свой файл экрана (раньше чистился чужой —
-            // из-за этого старое падение прилипало к каждому запуску).
+            // Полный дамп уходит в журнал один раз, сжатым до одной строки.
+            String summary = crashSummary(prev);
+            log("ПРЕДЫДУЩЕЕ ПАДЕНИЕ: " + summary);
+            // Запоминаем суть: следующие запуски увидят только короткое напоминание.
+            getPrefs().edit()
+                    .putString(PREF_CRASH_NOTE, summary)
+                    .putInt(PREF_CRASH_NOTE_SHOWN, 0)
+                    .apply();
             clearOwnCrash();
+        } else {
+            String note = getPrefs().getString(PREF_CRASH_NOTE, null);
+            if (note != null) {
+                log("Напоминание: ранее было падение — " + note);
+                int shown = getPrefs().getInt(PREF_CRASH_NOTE_SHOWN, 0) + 1;
+                if (shown >= CRASH_REMINDERS) {
+                    getPrefs().edit()
+                            .remove(PREF_CRASH_NOTE)
+                            .remove(PREF_CRASH_NOTE_SHOWN)
+                            .apply();
+                } else {
+                    getPrefs().edit().putInt(PREF_CRASH_NOTE_SHOWN, shown).apply();
+                }
+            }
         }
 
         requestNeededPermissions();
