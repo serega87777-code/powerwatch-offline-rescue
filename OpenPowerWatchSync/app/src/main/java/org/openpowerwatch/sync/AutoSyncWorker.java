@@ -50,6 +50,7 @@ public class AutoSyncWorker extends Worker {
     private static final String KEY_TIME = "scheduled_time";
     private static final String KEY_LAST_MARK = "last_sun_mark";
     private static final int SUN_ALARM_REQ = 1001;
+    private static final int WEATHER_ALARM_REQ = 1002;
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
@@ -86,6 +87,9 @@ public class AutoSyncWorker extends Worker {
         if (kind.equals("livetick")) {
     Weather.refreshNow(app);      // Эта строка обновляет погоду
     safePublishWithWeather(app);          // Эта строка обновляет уведомление
+    // Погодная вибро-отметка: прогноз обновился — переносим будильник,
+    // если обещанное время дождя/снега сдвинулось или отменилось.
+    scheduleNextWeatherAlarm(app);
     return Result.success();
 }
 
@@ -623,11 +627,17 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
     // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
     // Сам синк остаётся в WorkManager — ему точность не критична.
 
-    /** Приёмник точного будильника: вибро-отметка + синк + планирование следующего события. */
+    /** Приёмник точного будильника: вибро-отметка + синк + планирование следующего события.
+     *  Обслуживает и солнечные события, и погодную отметку (тип "weather"). */
     public static final class SunAlarmReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
             Context app = context.getApplicationContext();
+            String kindExtra = intent.getStringExtra(KEY_TYPE);
+            if ("weather".equals(kindExtra)) {
+                handleWeatherAlarm(app, intent);
+                return;
+            }
             android.content.SharedPreferences sp =
                     app.getSharedPreferences("settings", Context.MODE_PRIVATE);
             if (!sp.getBoolean("autosync", false)) {
@@ -705,34 +715,100 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
         }
     }
 
-    private static PendingIntent sunPendingIntent(Context context, long eventTime) {
-        Intent i = new Intent(context, SunAlarmReceiver.class).putExtra(KEY_TIME, eventTime);
-        return PendingIntent.getBroadcast(context, SUN_ALARM_REQ, i,
+    // ================== ПОГОДНАЯ ВИБРО-ОТМЕТКА ==================
+    // Тот же приёмник SunAlarmReceiver (доп. манифеста не требует), тот же
+    // точный будильник, только от аларма отличается типом "weather" и тем,
+    // что время берётся из прогноза (Weather.scheduledVibeAt).
+
+    /** Погодная ветка будильника: обещанный дождь/снег наступил — шлём VIBE x15. */
+    private static void handleWeatherAlarm(Context app, Intent intent) {
+        android.content.SharedPreferences sp =
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (!sp.getBoolean("autosync", false)) {
+            LogStore.add(app, "Погодный будильник: автосинк выключен, отметка пропущена");
+            Weather.clearScheduledVibe(app);
+            return;
+        }
+        long eventTime = intent.getLongExtra(KEY_TIME, 0);
+        if (eventTime <= 0) eventTime = System.currentTimeMillis();
+
+        // Отыграли — снимаем отметку из прогноза, чтобы не зазвенела второй раз.
+        Weather.clearScheduledVibe(app);
+
+        boolean vibeOn = sp.getBoolean("vibrate_on_sync", true);
+        boolean respectDnd = sp.getBoolean("respect_dnd_watch", false);
+        if (vibeOn) {
+            NotificationManager dndNm =
+                    (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+            int filter;
+            try {
+                filter = dndNm != null ? dndNm.getCurrentInterruptionFilter()
+                        : NotificationManager.INTERRUPTION_FILTER_ALL;
+            } catch (Exception e) {
+                filter = NotificationManager.INTERRUPTION_FILTER_ALL;
+            }
+            if (respectDnd && filter != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                LogStore.add(app, "Не беспокоить активно — погодная вибрация на часы пропущена");
+            } else {
+                String when = new SimpleDateFormat("HH:mm", Locale.getDefault())
+                        .format(new Date(eventTime));
+                LogStore.add(app, "Погодная отметка (осадки, " + when
+                        + "): точный будильник сработал — команда на часы");
+                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                notifyMark(app, "осадки " + when, true, eventTime);
+            }
+        } else {
+            LogStore.add(app, "Погодная отметка: выключена галочкой");
+        }
+
+        // Синк — команда VIBE из очереди уйдёт на часы вместе с обычным прогоном.
+        try {
+            Data data = new Data.Builder()
+                    .putString(KEY_TYPE, "weather")
+                    .putLong(KEY_TIME, eventTime)
+                    .build();
+            WorkManager.getInstance(app).enqueue(
+                    new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
+                            .setInputData(data).build());
+        } catch (Exception e) {
+            LogStore.add(app, "Погодный будильник: не удалось поставить синк в очередь");
+        }
+    }
+
+    private static PendingIntent weatherPendingIntent(Context context, long eventTime) {
+        Intent i = new Intent(context, SunAlarmReceiver.class)
+                .putExtra(KEY_TIME, eventTime)
+                .putExtra(KEY_TYPE, "weather");
+        return PendingIntent.getBroadcast(context, WEATHER_ALARM_REQ, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** Ставит точный будильник на указанный момент. Возвращает true, если будильник точный. */
-    private static boolean armSunAlarm(Context context, long at) {
+    /** Ставит/переносит погодный точный будильник по текущему прогнозу.
+     *  Вызывается после каждого обновления погоды (тик сводки, запуск синка). */
+    public static void scheduleNextWeatherAlarm(Context context) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return false;
-        PendingIntent pi = sunPendingIntent(context, at);
+        if (am == null) return;
+        long at = Weather.scheduledVibeAt(context);
+        if (at <= System.currentTimeMillis() + 30_000L) {
+            // Осадков не обещано (или время уже прошло) — убираем будильник, если висел.
+            try { am.cancel(weatherPendingIntent(context, 0)); } catch (Exception ignored) {}
+            return;
+        }
+        PendingIntent pi = weatherPendingIntent(context, at);
         boolean exact = true;
         if (Build.VERSION.SDK_INT >= 31) {
             try { exact = am.canScheduleExactAlarms(); } catch (Exception e) { exact = false; }
         }
         try {
-            if (exact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            }
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
         } catch (SecurityException e) {
+            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi); } catch (Exception ignored) {}
             exact = false;
-            try {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } catch (Exception ignored) {}
         }
-        return exact;
+        String when = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(at));
+        LogStore.add(context, "Погодный будильник: вибро на часы в " + when
+                + (exact ? " (точный)" : " (неточный — разрешите точные будильники)"));
     }
 
     public static void scheduleNextSunSync(Context context) {
@@ -781,6 +857,7 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
         scheduleFixedBackup(context, NIGHT_WORK_NAME, 1);
         scheduleFixedBackup(context, MORNING_WORK_NAME, 6);
         scheduleNextSunAlarm(context);
+        scheduleNextWeatherAlarm(context);
 
         // Тик живой сводки: обновляет полоску прогресса каждые 15 минут без синка.
         try {
@@ -840,7 +917,10 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
         wm.cancelUniqueWork(LIVE_TICK_NAME);
         try {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) am.cancel(sunPendingIntent(context, System.currentTimeMillis()));
+            if (am != null) {
+                am.cancel(sunPendingIntent(context, System.currentTimeMillis()));
+                am.cancel(weatherPendingIntent(context, 0));
+            }
         } catch (Exception ignored) {}
         try {
             NotificationManager nm =
