@@ -811,6 +811,36 @@ if (w != null && !w.isEmpty()) line2 += " · " + w;
                 + (exact ? " (точный)" : " (неточный — разрешите точные будильники)"));
     }
 
+        private static PendingIntent sunPendingIntent(Context context, long eventTime) {
+        Intent i = new Intent(context, SunAlarmReceiver.class).putExtra(KEY_TIME, eventTime);
+        return PendingIntent.getBroadcast(context, SUN_ALARM_REQ, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** Ставит точный будильник на указанный момент. Возвращает true, если будильник точный. */
+    private static boolean armSunAlarm(Context context, long at) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return false;
+        PendingIntent pi = sunPendingIntent(context, at);
+        boolean exact = true;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try { exact = am.canScheduleExactAlarms(); } catch (Exception e) { exact = false; }
+        }
+        try {
+            if (exact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            }
+        } catch (SecurityException e) {
+            exact = false;
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } catch (Exception ignored) {}
+        }
+        return exact;
+    }
+
     public static void scheduleNextSunSync(Context context) {
         scheduleNextSunAlarm(context);
     }
