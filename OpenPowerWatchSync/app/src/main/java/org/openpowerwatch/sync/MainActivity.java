@@ -20,6 +20,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.method.ScrollingMovementMethod;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
@@ -109,6 +110,11 @@ public class MainActivity extends Activity {
         } catch (Throwable e) {
             return null;
         }
+    }
+
+    /** Удаляет запись о падении — именно свой файл, а не чужой. */
+    private void clearOwnCrash() {
+        try { crashFile(this).delete(); } catch (Throwable ignored) {}
     }
 
     private void installCrashCatcher() {
@@ -282,7 +288,9 @@ public class MainActivity extends Activity {
         String prev = readCrash(this);
         if (prev != null) {
             log("ПРЕДЫДУЩЕЕ ПАДЕНИЕ:\n" + prev);
-            SyncEngine.clearLastCrash(this);
+            // Чистим именно свой файл экрана (раньше чистился чужой —
+            // из-за этого старое падение прилипало к каждому запуску).
+            clearOwnCrash();
         }
 
         requestNeededPermissions();
@@ -923,6 +931,8 @@ public class MainActivity extends Activity {
         logView = new TextView(this);
         logView.setTextSize(13);
         logView.setTextColor(dim);
+        // Прокрутка журнала пальцем прямо в его окне:
+        logView.setMovementMethod(new ScrollingMovementMethod());
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.TRANSPARENT);
         scroll.addView(logView);
