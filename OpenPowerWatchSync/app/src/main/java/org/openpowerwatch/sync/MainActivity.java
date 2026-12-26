@@ -20,7 +20,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
-import android.text.method.ScrollingMovementMethod;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
@@ -931,11 +930,22 @@ public class MainActivity extends Activity {
         logView = new TextView(this);
         logView.setTextSize(13);
         logView.setTextColor(dim);
-        // Прокрутка журнала пальцем прямо в его окне:
-        logView.setMovementMethod(new ScrollingMovementMethod());
+        // Окно журнала со своей прокруткой. Ловушка жеста: пока палец на окне
+        // журнала, внешняя прокрутка экрана жест не перехватывает — иначе
+        // листается вся страница, а журнал остаётся на месте.
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.TRANSPARENT);
         scroll.addView(logView);
+        scroll.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                v.getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return false;
+        });
         root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
         ScrollView outer = new ScrollView(this);
