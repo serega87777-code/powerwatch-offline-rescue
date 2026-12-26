@@ -6,19 +6,46 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Текущая погода и ближайший прогноз для живой сводки.
  *  Источник - Open-Meteo (без ключей и регистрации).
- *  Обновление - только из фонового тика (воркер); UI и publishSunLive читают кэш. */
+ *  Обновление - только из фонового тика (воркер); UI и publishSunLive читают кэш.
+ *
+ *  БОНУС: просмотр почасового прогноза. Если в ближайшие 2 часа обещают
+ *  дождь, снег или грозу (и сейчас осадков нет) - время начала осадков
+ *  сохраняется в настройках ("weather_vibe_at"). Воркер (AutoSyncWorker)
+ *  ставит на этот момент точный будильник, и часы отыгрывают VIBE x15. */
 public final class Weather {
     private Weather() {}
 
     private static final String KEY_LINE = "weather_line";
+    private static final String KEY_VIBE_AT = "weather_vibe_at";
     private static final String TAG = "PW_WEATHER";
     private static long lastFetch = 0;
+
+    /** Миллисекунды обещанного начала осадков (0 - осадков не обещано). */
+    public static long scheduledVibeAt(Context ctx) {
+        try {
+            return ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getLong(KEY_VIBE_AT, 0L);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** Снимает запланированную вибрацию (после отыгрыша или отмены). */
+    public static void clearScheduledVibe(Context ctx) {
+        try {
+            ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .edit().remove(KEY_VIBE_AT).apply();
+        } catch (Exception ignored) {}
+    }
 
     public static String cached(Context ctx) {
         try {
@@ -43,7 +70,7 @@ public final class Weather {
             Log.e(TAG, "Координаты нулевые — запрос погоды не будет выполнен!");
             return;
         }
-        if (System.currentTimeMillis() - lastFetch < 15 * 60 * 1000L) return;                                                                                                   
+        if (System.currentTimeMillis() - lastFetch < 15 * 60 * 1000L) return;
         LogStore.add(ctx, "Weather: запрос с координатами " + lat + ", " + lon);
 
         try {
@@ -88,12 +115,14 @@ public final class Weather {
                 return;
             }
 
+            boolean nowWet = isPrecip(code, precip);
+
             String text = nowText;
             if (!Double.isNaN(temp)) {
                 text = text + ", " + String.format(Locale.getDefault(), "%+.0f°", temp);
             }
 
-            // Прогноз на ближайший час
+            // Прогноз на ближайший час + поиск обещанного дождя/снега
             try {
                 JSONObject hourly = root.optJSONObject("hourly");
                 if (hourly != null) {
@@ -116,6 +145,44 @@ public final class Weather {
                             }
                         }
                     }
+
+                    // Планирование вибро-отметки на начало осадков.
+                    // Смотрим ближайшие 2 часа вперёд. Если осадки уже идут
+                    // сейчас - ничего не планируем (пользователь и так видит).
+                    if (!nowWet) {
+                        long vibeAt = 0L;
+                        String vibeKind = null;
+                        for (int i = idx; i < codes.length() && i <= idx + 2; i++) {
+                            int hCode = codes.optInt(i, -1);
+                            double hPrecip = precs != null ? precs.optDouble(i, 0.0) : 0.0;
+                            if (isPrecip(hCode, hPrecip)) {
+                                long t = parseIsoTime(times.optString(i, ""));
+                                if (t > System.currentTimeMillis()) {
+                                    vibeAt = t;
+                                    vibeKind = describe(hCode, hPrecip);
+                                }
+                                break; // только ПЕРВОЕ наступление осадков
+                            }
+                        }
+                        if (vibeAt > 0L) {
+                            if (sp.getLong(KEY_VIBE_AT, 0L) != vibeAt) {
+                                sp.edit().putLong(KEY_VIBE_AT, vibeAt).apply();
+                                SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
+                                LogStore.add(ctx, "Weather: осадки (" + vibeKind
+                                        + ") обещаны в " + fmt.format(new Date(vibeAt))
+                                        + " — вибро-отметка часов запланирована");
+                            }
+                        } else {
+                            if (sp.contains(KEY_VIBE_AT)) {
+                                sp.edit().remove(KEY_VIBE_AT).apply();
+                                LogStore.add(ctx, "Weather: осадки из прогноза ушли — вибро-отметка отменена");
+                            }
+                        }
+                    } else {
+                        if (sp.contains(KEY_VIBE_AT)) {
+                            sp.edit().remove(KEY_VIBE_AT).apply();
+                        }
+                    }
                 }
             } catch (Exception ignored) {}
 
@@ -128,6 +195,24 @@ public final class Weather {
                     + ": " + e.getMessage());
             Log.e(TAG, "Ошибка при запросе погоды", e);
         }
+    }
+
+    /** Разбор времени Open-Meteo "2026-12-26T15:00" (локальное время). */
+    private static long parseIsoTime(String iso) {
+        try {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US);
+            fmt.setTimeZone(TimeZone.getDefault());
+            Date d = fmt.parse(iso);
+            return d == null ? 0L : d.getTime();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** Идут ли в этот час осадки (дождь/снег/гроза) по коду или величине. */
+    private static boolean isPrecip(int code, double precip) {
+        if (precip > 0.1) return true;
+        return (code >= 51 && code <= 67) || (code >= 71 && code <= 86) || code >= 95;
     }
 
     private static String describe(int code, double precip) {
