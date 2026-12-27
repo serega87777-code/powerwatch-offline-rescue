@@ -397,7 +397,7 @@ public class SyncEngine {
     }
     private void pokeWatchdog() {
     cancelWatchdog();
-    watchdog = () -> { if (!macDone) failCurrent("Timeout: " + mac); };
+    watchdog = () -> { if (!macDone) failCurrent("Timeout: " + currentMac); };
     handler.postDelayed(watchdog, 20000);
     }
 
