@@ -49,6 +49,7 @@ public class AutoSyncWorker extends Worker {
     private static final String KEY_TYPE = "type";
     private static final String KEY_TIME = "scheduled_time";
     private static final String KEY_LAST_MARK = "last_sun_mark";
+    private static final String KEY_VIBE = "with_vibe";
     private static final int SUN_ALARM_REQ = 1001;
     private static final int WEATHER_ALARM_REQ = 1002;
 
@@ -243,6 +244,10 @@ public class AutoSyncWorker extends Worker {
                 lastOk = false;
                 return Result.retry();
             }
+            // Восстанавливаем вибро-команду: первый прогон мог частично или полностью
+            // израсходовать очередь вибраций, без этой строки ретрай уйдёт без вибро-отметки.
+            boolean withVibe = getInputData().getBoolean(KEY_VIBE, false);
+            if (withVibe) SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40}, 15);
             timeoutSeen[0] = false;
             pass = runEnginePass(app, toSync, timeoutSeen);
         }
@@ -656,6 +661,7 @@ public class AutoSyncWorker extends Worker {
         Data data = new Data.Builder()
                 .putString(KEY_TYPE, "sunvibe тест")
                 .putLong(KEY_TIME, System.currentTimeMillis())
+                .putBoolean(KEY_VIBE, true)
                 .build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
                 .setInitialDelay(60, TimeUnit.SECONDS)
@@ -751,6 +757,7 @@ public class AutoSyncWorker extends Worker {
                 Data data = new Data.Builder()
                         .putString(KEY_TYPE, label.equals("восход") ? "sunrise" : "sunset")
                         .putLong(KEY_TIME, eventTime)
+                        .putBoolean(KEY_VIBE, true)
                         .build();
                 WorkManager.getInstance(app).enqueue(
                         new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
@@ -814,6 +821,7 @@ public class AutoSyncWorker extends Worker {
             Data data = new Data.Builder()
                     .putString(KEY_TYPE, "weather")
                     .putLong(KEY_TIME, eventTime)
+                    .putBoolean(KEY_VIBE, true)
                     .build();
             WorkManager.getInstance(app).enqueue(
                     new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
