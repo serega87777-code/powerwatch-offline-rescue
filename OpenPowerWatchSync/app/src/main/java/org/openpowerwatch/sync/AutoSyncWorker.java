@@ -52,6 +52,11 @@ public class AutoSyncWorker extends Worker {
     private static final int SUN_ALARM_REQ = 1001;
     private static final int WEATHER_ALARM_REQ = 1002;
 
+    // === RETRY SYNC ON TIMEOUT (start small) ===
+    // Один повторный прогон движка, если часы замолчали по Timeout на середине
+    // очереди (наблюдалось: рассветный синк дошёл до 21-го кадра из 33 и упал).
+    private static final long SYNC_RETRY_DELAY_MS = 7000L;
+
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
@@ -217,39 +222,79 @@ public class AutoSyncWorker extends Worker {
 
         LogStore.add(app, "Автосинк: в очереди " + toSync.size() + " час(ов)");
 
+        // === RETRY SYNC ON TIMEOUT ===
+        // Один прогон; если часы замолчали по Timeout — повторяем прогон
+        // один раз (полное переподключение, очередь пересылается заново).
+        final boolean[] timeoutSeen = {false};
+        int pass = runEnginePass(app, toSync, timeoutSeen);
+        if (pass == PASS_SKIPPED) {
+            // Движок занят другим синком — как и раньше, прогон пропускаем без ретрая.
+            lastOk = false;
+            partialSeen[0] = false;
+            return Result.success();
+        }
+        if (pass == PASS_FAIL && timeoutSeen[0]) {
+            LogStore.add(app, "[Auto] RETRY: Timeout — повторный прогон через "
+                    + (SYNC_RETRY_DELAY_MS / 1000L) + " с (попытка 1/1)");
+            try {
+                Thread.sleep(SYNC_RETRY_DELAY_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                lastOk = false;
+                return Result.retry();
+            }
+            timeoutSeen[0] = false;
+            pass = runEnginePass(app, toSync, timeoutSeen);
+        }
+        lastOk = (pass == PASS_OK);
+        if (lastOk || partialSeen[0]) return Result.success();
+        return Result.retry();
+    }
+
+    // Коды результата одного прогона движка.
+    private static final int PASS_OK = 1;
+    private static final int PASS_FAIL = 0;
+    private static final int PASS_SKIPPED = -1;
+
+    /**
+     * Один полный прогон движка по всем часам из toSync.
+     * Ретрай коннекта (status=133) остаётся внутри SyncEngine — здесь он не дублируется.
+     * В timeoutSeen записывает, мелькал ли в статусах Timeout (решение о ретрае).
+     */
+    private int runEnginePass(Context app, Set<String> toSync, boolean[] timeoutSeen) {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] anyOk = {false};
         Handler main = new Handler(Looper.getMainLooper());
         final SyncEngine engine = SyncEngine.get(app);
+        final SyncEngine.Listener prev = engine.getListener();
+        final AutoListener listener =
+                new AutoListener(engine, prev, app, latch, anyOk, partialSeen, timeoutSeen);
         main.post(() -> {
             if (engine.isBusy()) {
                 LogStore.add(app, "Автосинк: движок занят другим синком, прогон пропущен");
                 latch.countDown();
                 return;
             }
-            final SyncEngine.Listener prev = engine.getListener();
-            engine.setListener(new AutoListener(engine, prev, app, latch, anyOk, partialSeen));
+            engine.setListener(listener);
             engine.clearQueue();
             for (String m : toSync) engine.queueMac(m);
             engine.startQueue(true);
         });
         if (engine.isBusy()) {
-            return Result.success();
+            return PASS_SKIPPED;
         }
         try {
             if (!latch.await(3, TimeUnit.MINUTES)) {
                 LogStore.add(app, "Автосинк: не дождался результата за 3 минуты");
                 unwindListener(app);
-                return Result.retry();
+                return PASS_FAIL;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             unwindListener(app);
-            return Result.retry();
+            return PASS_FAIL;
         }
-        lastOk = anyOk[0];
-        if (anyOk[0] || partialSeen[0]) return Result.success();
-        return Result.retry();
+        return anyOk[0] ? PASS_OK : PASS_FAIL;
     }
 
     private static void unwindListener(Context app) {
@@ -269,11 +314,13 @@ public class AutoSyncWorker extends Worker {
         private final CountDownLatch done;
         private final boolean[] anyOk;
         private final boolean[] partialSeen;
+        private final boolean[] timeoutSeen;
         private final Handler main = new Handler(Looper.getMainLooper());
         private boolean released = false;
 
         AutoListener(SyncEngine engine, SyncEngine.Listener prev, Context app,
-                     CountDownLatch done, boolean[] anyOk, boolean[] partialSeen) {
+                     CountDownLatch done, boolean[] anyOk, boolean[] partialSeen,
+                     boolean[] timeoutSeen) {
             this.engine = engine;
             if (prev instanceof AutoListener) {
                 this.prev = ((AutoListener) prev).getPrev();
@@ -284,6 +331,7 @@ public class AutoSyncWorker extends Worker {
             this.done = done;
             this.anyOk = anyOk;
             this.partialSeen = partialSeen;
+            this.timeoutSeen = timeoutSeen;
         }
 
         SyncEngine.Listener getPrev() { return prev; }
@@ -298,6 +346,7 @@ public class AutoSyncWorker extends Worker {
 
         @Override public void onStatus(String s) {
             if (s != null && s.contains("PARTIAL")) partialSeen[0] = true;
+            if (s != null && s.contains("Timeout")) timeoutSeen[0] = true;
             String prefixed = "[Auto] " + s;
             SyncEngine.Listener ui = MainActivity.uiHook;
             boolean delivered = false;
