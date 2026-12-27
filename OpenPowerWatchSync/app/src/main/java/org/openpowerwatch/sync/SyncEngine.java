@@ -395,6 +395,11 @@ public class SyncEngine {
     private void cancelWatchdog() {
         if (watchdog != null) { handler.removeCallbacks(watchdog); watchdog = null; }
     }
+    private void pokeWatchdog() {
+    cancelWatchdog();
+    watchdog = () -> { if (!macDone) failCurrent("Timeout: " + mac); };
+    handler.postDelayed(watchdog, 20000);
+    }
 
     @SuppressLint("MissingPermission")
     private void closeGatt() {
