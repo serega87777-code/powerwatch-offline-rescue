@@ -623,6 +623,7 @@ public class SyncEngine {
                     emitStatus("BATT PROBE: осталось " + queryLeft);
                 }
                //emitLog(queriesSent && pendingWrites.isEmpty() ? "Query pause " + PAUSE_MS + " ms" : "Pause " + PAUSE_MS + " ms");
+                pokeWatchdog();
                 handler.postDelayed(this::drainNext, PAUSE_MS);
                 return;
             }
@@ -633,6 +634,7 @@ public class SyncEngine {
         writeChar.setValue(chunk);
         //emitLog("Write chunk: " + hex(chunk));
         emitStatus("Syncing " + currentMac + " — осталось кадров " + (pendingWrites.size() + pendingChunks.size()));
+        pokeWatchdog();
         writeInProgress = true;
         boolean ok = gatt.writeCharacteristic(writeChar);
         if (!ok) failCurrent("writeCharacteristic returned false");
