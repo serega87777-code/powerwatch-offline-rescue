@@ -58,6 +58,11 @@ public class AutoSyncWorker extends Worker {
     // очереди (наблюдалось: рассветный синк дошёл до 21-го кадра из 33 и упал).
     private static final long SYNC_RETRY_DELAY_MS = 7000L;
 
+    // Пауза перед синком после сильной вибро-отметки: будильник на часы шлётся
+    // отдельным BLE-соединением (~15 с), синк стартует позже, чтобы соединения
+    // не столкнулись на одних часах.
+    private static final long SUN_SYNC_DELAY_S = 45L;
+
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
@@ -101,7 +106,7 @@ public class AutoSyncWorker extends Worker {
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
-        // Основной путь теперь: точный будильник SunAlarmReceiver -> notifyMark + разовый синк.
+        // Основной путь теперь: точный будильник SunAlarmReceiver -> сильная отметка + разовый синк.
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
@@ -385,6 +390,32 @@ public class AutoSyncWorker extends Worker {
     }
     private static void setLong(Context ctx, String key, long v) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
+    }
+
+    // ================== СИЛЬНАЯ ВИБРО-ОТМЕТКА НА ЧАСЫ ==================
+    // Вместо слабого кадра 84 40 шлём одноразовый будильник (маска 80) на
+    // «сейчас + 1 минута»: часы вибрируют десятью мощными толчками, слот
+    // самоуничтожается после срабатывания (проверено 28.12 макросами).
+    // Режим «пауза» уважается; запуски разнесены по времени, чтобы BLE-
+    // соединения к разным часам не накладывались друг на друга.
+
+    /** Сильная отметка всем часам (кроме паузы) через sendAlarmVibe. */
+    private static void strongMark(Context app) {
+        final SyncEngine engine = SyncEngine.get(app);
+        final Handler h = new Handler(Looper.getMainLooper());
+        final android.content.SharedPreferences sp =
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        int delay = 0;
+        for (String m : SyncEngine.savedMacs(app)) {
+            if ("pause".equals(sp.getString("mode_" + m, "normal"))) {
+                LogStore.add(app, "ALARM VIBE: " + m + " на паузе — пропущено");
+                continue;
+            }
+            final String mac = m;
+            h.postDelayed(() -> engine.sendAlarmVibe(mac), delay);
+            delay += 12000;
+        }
+        if (delay == 0) LogStore.add(app, "ALARM VIBE: часов для отметки нет");
     }
 
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
@@ -678,7 +709,8 @@ public class AutoSyncWorker extends Worker {
     // Вибро-отметки восход/закат срабатывают минута в минуту:
     // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события
     // СО СДВИГОМ +5 минут (поправка живёт в SunTimes.nextEvent),
-    // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
+    // шлёт сильную вибрацию на часы (одноразовый будильник) и ставит синк
+    // в очередь WorkManager с задержкой (чтобы BLE-соединения не столкнулись).
     // Сам синк остаётся в WorkManager — ему точность не критична.
 
     /** Приёмник точного будильника: вибро-отметка + синк + планирование следующего события.
@@ -745,7 +777,9 @@ public class AutoSyncWorker extends Worker {
                     LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
                 } else {
                     LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
-                    SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                    // Сильная отметка: одноразовый будильник на «сейчас + 1 минута»
+                    // вместо слабого кадра 84 40. Слот самоуничтожается после срабатывания.
+                    strongMark(app);
                     notifyMark(app, label, true, eventTime);
                 }
             } else {
@@ -753,6 +787,8 @@ public class AutoSyncWorker extends Worker {
             }
 
             // Синк — через WorkManager: переживёт Doze и не тормозит приёмник.
+            // Задержка 45 с: будильник шлётся отдельным BLE-соединением (~15 с),
+            // синк стартует позже, чтобы два соединения к одним часам не столкнулись.
             try {
                 Data data = new Data.Builder()
                         .putString(KEY_TYPE, label.equals("восход") ? "sunrise" : "sunset")
@@ -761,6 +797,7 @@ public class AutoSyncWorker extends Worker {
                         .build();
                 WorkManager.getInstance(app).enqueue(
                         new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
+                                .setInitialDelay(SUN_SYNC_DELAY_S, TimeUnit.SECONDS)
                                 .setInputData(data).build());
             } catch (Exception e) {
                 LogStore.add(app, "Будильник: не удалось поставить синк в очередь");
@@ -774,6 +811,8 @@ public class AutoSyncWorker extends Worker {
     // Тот же приёмник SunAlarmReceiver (доп. манифеста не требует), тот же
     // точный будильник, только от аларма отличается типом "weather" и тем,
     // что время берётся из прогноза (Weather.scheduledVibeAt).
+    // Пока оставлен слабый кадр 84 40 (уйдёт с синком). Перевести на сильный
+    // будильник можно тем же вызовом strongMark(app) вместо queueVibe.
 
     /** Погодная ветка будильника: обещанный дождь/снег наступил — шлём VIBE x15. */
     private static void handleWeatherAlarm(Context app, Intent intent) {

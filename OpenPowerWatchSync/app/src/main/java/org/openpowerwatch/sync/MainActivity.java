@@ -889,19 +889,33 @@ public class MainActivity extends Activity {
         root.addView(testContainer);
 
         testSunset = styledButton("ТЕСТ ЗАКАТА (Д-К-К-К-Д)", btn, text);
-        testSunset.setOnClickListener(v -> Vibro.syncPattern(this));
+        testSunset.setOnClickListener(v -> {
+            tint(testSunset, 0xFFD29922);
+            uiTick.postDelayed(() -> tint(testSunset, 0), 5000);
+            Vibro.syncPattern(this);
+        });
         testContainer.addView(testSunset);
 
         testSunrise = styledButton("ТЕСТ ВОСХОДА (Д-К-К-К-Д)", btn, text);
-        testSunrise.setOnClickListener(v -> Vibro.syncPattern(this));
+        testSunrise.setOnClickListener(v -> {
+            tint(testSunrise, 0xFFD29922);
+            uiTick.postDelayed(() -> tint(testSunrise, 0), 5000);
+            Vibro.syncPattern(this);
+        });
         testContainer.addView(testSunrise);
 
         testError = styledButton("ТЕСТ ОШИБКИ (3 коротких)", btn, text);
-        testError.setOnClickListener(v -> AutoSyncWorker.vibrateByType(this, "sunset", false));
+        testError.setOnClickListener(v -> {
+            tint(testError, 0xFFD29922);
+            uiTick.postDelayed(() -> tint(testError, 0), 5000);
+            AutoSyncWorker.vibrateByType(this, "sunset", false);
+        });
         testContainer.addView(testError);
 
         testBgVibe = styledButton("ТЕСТ ФОНА (ВИБРО ЧЕРЕЗ 60 С)", btn, text);
         testBgVibe.setOnClickListener(v -> {
+            tint(testBgVibe, 0xFFD29922);
+            uiTick.postDelayed(() -> tint(testBgVibe, 0), 8000);
             Vibro.syncPattern(this);
             AutoSyncWorker.testBackgroundVibe(this);
         });
@@ -910,6 +924,17 @@ public class MainActivity extends Activity {
         testColor = styledButton("ТЕСТ ЦВЕТА ПОЛОСКИ", btn, text);
         testColor.setOnClickListener(v -> AutoSyncWorker.runColorTest(this));
         testContainer.addView(testColor);
+
+        Button testAlarm = styledButton("ТЕСТ БУДИЛЬНИКА (вибрация через 1 мин)", btn, text);
+        testAlarm.setOnClickListener(v -> {
+            tint(testAlarm, 0xFFD29922);
+            log("ALARM VIBE: отправлен запрос на 0C:F3:EE:00:F0:56");
+            engine.sendAlarmVibe("0C:F3:EE:00:F0:56");
+            // Будильник живёт ~60-70 с: зелёный — когда он уже должен был сработать
+            uiTick.postDelayed(() -> tint(testAlarm, 0xFF3FB950), 70000);
+            uiTick.postDelayed(() -> tint(testAlarm, 0), 75000);
+        });
+        testContainer.addView(testAlarm);
 
         testHeader.setOnClickListener(v ->
             testContainer.setVisibility(testContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));

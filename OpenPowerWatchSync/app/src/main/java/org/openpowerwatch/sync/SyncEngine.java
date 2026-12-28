@@ -798,6 +798,117 @@ private void vibrate(long ms, int repeat) {
 
         device.connectGatt(context, false, cb);
     }
+
+    // ==========================================================
+    // СИЛЬНАЯ ВИБРАЦИЯ: одноразовый будильник (AlertsCommunicator.sendAlarm)
+    // Ритуал = проверенный макрос PW_Alarm_1430_noSave:
+    //   1) frame({0x84, 0x10})  — это и есть Header + Init "!hBA=", режется на 20+11
+    //   2) пауза 3000 мс
+    //   3) СЫРОЙ кадр будильника 20 байт (без рамки frame!)
+    // Маска 80 = разовый, слот очищается сам после срабатывания (проверено 28.12).
+    // Вызов: SyncEngine.get(context).sendAlarmVibe("0C:F3:EE:00:F0:56");
+    // ==========================================================
+    @SuppressLint("MissingPermission")
+    public void sendAlarmVibe(String mac) {
+        if (isTimeOnlyMac(context, mac)) {
+            emitLog("ALARM VIBE: пропущено — " + mac + " в режиме «только время»");
+            return;
+        }
+        BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) { emitLog("ALARM VIBE: Bluetooth is off"); return; }
+        BluetoothDevice device;
+        try { device = adapter.getRemoteDevice(mac); } catch (IllegalArgumentException e) {
+            emitLog("ALARM VIBE: Bad MAC " + mac);
+            return;
+        }
+
+        final byte[] alarm = buildAlarmPayloadOneShot();
+        emitLog("ALARM VIBE: " + mac + ", будильник на " + (alarm[7] & 0xff) + ":"
+                + String.format(Locale.US, "%02d", alarm[8] & 0xff) + " UTC");
+
+        BluetoothGattCallback cb = new BluetoothGattCallback() {
+            private BluetoothGattCharacteristic w = null;
+            private List<byte[]> initChunks = null;
+            private int initIdx = 0;
+            private boolean alarmSent = false;
+
+            @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    g.discoverServices();
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    emitLog("ALARM VIBE: отключились");
+                    try { g.close(); } catch (Exception ignored) {}
+                }
+            }
+
+            @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
+                BluetoothGattService svc = g.getService(SERVICE_UUID);
+                if (svc == null) { emitLog("ALARM VIBE: служба не найдена"); g.disconnect(); return; }
+                w = svc.getCharacteristic(PWX_WRITE_UUID);
+                if (w == null) w = svc.getCharacteristic(CLASSIC_WRITE_UUID);
+                if (w == null) { emitLog("ALARM VIBE: нет write-характеристики"); g.disconnect(); return; }
+                initChunks = chunk20(frame(new byte[] {(byte)0x84, 0x10})); // Header+Init одним кадром
+                initIdx = 0;
+                writeInit(g);
+            }
+
+            private void writeInit(BluetoothGatt g) {
+                if (w == null || g == null) return;
+                if (initIdx >= initChunks.size()) {
+                    emitLog("ALARM VIBE: init отправлен, пауза 3000 мс");
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        if (w == null) return;
+                        w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                        w.setValue(alarm);   // будильник — сырой, БЕЗ frame()
+                        alarmSent = true;
+                        boolean ok = g.writeCharacteristic(w);
+                        if (!ok) emitLog("ALARM VIBE: writeCharacteristic вернул false");
+                    }, 3000);
+                    return;
+                }
+                w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                w.setValue(initChunks.get(initIdx));
+                boolean ok = g.writeCharacteristic(w);
+                if (!ok) emitLog("ALARM VIBE: init write failed");
+            }
+
+            @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+                if (alarmSent) {
+                    if (status != BluetoothGatt.GATT_SUCCESS) emitLog("ALARM VIBE: write status=" + status);
+                    emitLog("ALARM VIBE: будильник отправлен, вибрация через ~1 мин, отключаюсь");
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        try { g.disconnect(); } catch (Exception ignored) {}
+                    }, 500);
+                    return;
+                }
+                initIdx++;
+                new Handler(Looper.getMainLooper()).postDelayed(() -> writeInit(g), 60);
+            }
+        };
+
+        device.connectGatt(context, false, cb);
+    }
+
+    /** Будильник «сейчас + 1 минута», маска 80 (разовый). 20 байт, сырой кадр. */
+    private static byte[] buildAlarmPayloadOneShot() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.add(java.util.Calendar.MINUTE, 1);
+        long nowMs = System.currentTimeMillis();
+        int offsetMin = TimeZone.getDefault().getOffset(nowMs) / 60000;
+        int total = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE) - offsetMin;
+        int utcHour = Math.floorDiv(total, 60);
+        int utcMin  = Math.floorMod(total, 60);
+        return new byte[] {
+                (byte)0xFF, 0x02, 0x01, 0x01,
+                (byte)0xFF, (byte)0xFF, (byte)0xFF,
+                (byte) utcHour, (byte) utcMin,
+                (byte) 0x80,          // маска: разовый
+                (byte) 0xFF,
+                0, 0, 0, 0, 0, 0, 0, 0, 0
+        };
+    }
+
     // ==========================================================
     // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка)
     // В рамке (frame) и в raw не помогли: 28 00 40 10..., 92 C9 85 5C,
@@ -906,7 +1017,7 @@ private void vibrate(long ms, int repeat) {
             private void writeChunk() {
                 if (chunks == null || chunkIdx >= chunks.size()) {
                     idx++;
-                    handler.postDelayed(this::sendNext, 500);
+                    handler.postDelayed(this::writeChunk, 500);
                     return;
                 }
                 w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
