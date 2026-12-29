@@ -910,13 +910,18 @@ private void vibrate(long ms, int repeat) {
     }
 
     // ==========================================================
-    // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка)
+    // ПОДБОР КАДРА «ОЧИСТИТЬ УВЕДОМЛЕНИЯ» (трубка / звёздочка)
     // В рамке (frame) и в raw не помогли: 28 00 40 10..., 92 C9 85 5C,
     // 84 02, 81 02, 01, 00, 28 00 40 00... FF FF FF FF перезагружает часы
-    // (в списке НЕ держим). Новые кандидаты из документации протокола:
+    // (в списке НЕ держим). Кандидаты из документации протокола:
     // 84 20 01 / 84 20 00 — команда auto-disconnect observed in app flow.
-    // Режим RAW_MODE: слать кандидатов СЫРЫМИ, без base64-рамки,
-    // как часы шлют свои родные notify-пакеты. RAW_MODE=false — вернуть рамку.
+    // Режим RAW_MODE: слать кандидатов СЫРЫМИ, без base64-рамки.
+    // RAW_MODE=false — вернуть рамку.
+    // НОВОЕ (29.12): часы могут оборвать соединение сразу после «сработавшего»
+    // кадра (наблюдение: обрыв сразу после 84 20 01). Теперь подбор переживает
+    // обрыв: переподключается и продолжает СО СЛЕДУЮЩЕГО кадра, если текущий
+    // доставлен целиком, либо повторяет недоставленный (не больше
+    // CLEAR_MAX_FRAME_RETRIES раз), после чего идёт к следующему кадру/MAC.
     // ==========================================================
     private static final byte[][] CLEAR_CANDIDATES = {
             {(byte)0x84, 0x20, 0x01},
@@ -925,12 +930,25 @@ private void vibrate(long ms, int repeat) {
             {(byte)0x92, (byte)0xC9, (byte)0x85, 0x5C}
     };
     private static final boolean RAW_MODE = true;
+    private static final int CLEAR_MAX_FRAME_RETRIES = 2;
 
     private final ArrayDeque<String> clearQueue = new ArrayDeque<>();
     private BluetoothGatt clearGatt = null;
 
-    @SuppressLint("MissingPermission")
+    // Состояние подбора — живёт между переподключениями
+    private String clearMac = null;
+    private int clearIdx = 0;              // индекс текущего кадра в CLEAR_CANDIDATES
+    private int clearFrameRetries = 0;     // попыток доставить текущий кадр
+    private BluetoothGattCharacteristic clearChar = null;
+    private List<byte[]> clearChunks = null;
+    private int clearChunkIdx = 0;
+    private int clearWriteRetries = 0;
+    private boolean clearAwaiting = false;
+    private int clearWriteSeq = 0;
+    private boolean clearAbandon = false;  // служба/характеристика не найдены — без переподключения
+
     public void clearNotifications(java.util.Collection<String> macs) {
+        closeClear();
         clearQueue.clear();
         for (String m : macs) {
             if (isTimeOnlyMac(context, m)) {
@@ -942,125 +960,171 @@ private void vibrate(long ms, int repeat) {
         clearNext();
     }
 
-    @SuppressLint("MissingPermission")
     private void clearNext() {
+        closeClear();
         String mac = clearQueue.poll();
-        if (mac == null) return;
+        if (mac == null) { clearMac = null; return; }
+        clearMac = mac;
+        clearIdx = 0;
+        clearFrameRetries = 0;
+        clearAbandon = false;
+        connectClear();
+    }
+
+    private void closeClear() {
+        if (clearGatt != null) { try { clearGatt.close(); } catch (Exception ignored) {} clearGatt = null; }
+        clearChar = null;
+        clearChunks = null;
+        clearAwaiting = false;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void connectClear() {
+        if (clearMac == null) return;
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
         if (adapter == null || !adapter.isEnabled()) { emitLog("CLEAR: Bluetooth is off"); return; }
         BluetoothDevice device;
-        try { device = adapter.getRemoteDevice(mac); } catch (IllegalArgumentException e) { clearNext(); return; }
+        try { device = adapter.getRemoteDevice(clearMac); } catch (IllegalArgumentException e) { clearNext(); return; }
+        emitLog("CLEAR: подключаюсь к " + clearMac
+                + (clearIdx > 0 ? " — продолжаю с кадра №" + (clearIdx + 1) : " ..."));
+        try { clearGatt = device.connectGatt(context, false, clearCb); }
+        catch (Exception e) { emitLog("CLEAR: connectGatt failed: " + e.getMessage()); }
+    }
 
-        emitLog("CLEAR: подключаюсь к " + mac + " ...");
+    private final BluetoothGattCallback clearCb = new BluetoothGattCallback() {
 
-        BluetoothGattCallback cb = new BluetoothGattCallback() {
-            private BluetoothGattCharacteristic w = null;
-            private int idx = 0;
-            private BluetoothGatt gg = null;
-            private List<byte[]> chunks = null;
-            private int chunkIdx = 0;
-            private int retries = 0;
-            private boolean awaiting = false;
-            private int writeSeq = 0;
-
-            @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
-                if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    gg = g;
-                    g.discoverServices();
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    emitLog("CLEAR: отключились");
-                    try { g.close(); } catch (Exception ignored) {}
+        @SuppressLint("MissingPermission")
+        @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                g.discoverServices();
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                emitLog("CLEAR: отключились");
+                closeClear();
+                if (clearAbandon || clearMac == null) {
+                    // Служба/характеристика не найдены — к следующему MAC
+                    clearAbandon = false;
+                    handler.postDelayed(SyncEngine.this::clearNext, 1000);
+                    return;
+                }
+                boolean frameDone = clearChunks != null && clearChunkIdx >= clearChunks.size();
+                if (clearIdx < CLEAR_CANDIDATES.length) {
+                    if (frameDone) {
+                        // Кадр доставлен целиком — часы оборвали сессию сами, это норма
+                        emitLog("CLEAR: кадр №" + clearIdx + " доставлен — продолжаю со следующего");
+                        clearFrameRetries = 0;
+                    } else if (clearFrameRetries < CLEAR_MAX_FRAME_RETRIES) {
+                        clearFrameRetries++;
+                        emitLog("CLEAR: оборвало посреди кадра №" + (clearIdx + 1)
+                                + " — переподключаюсь, повтор кадра ("
+                                + clearFrameRetries + "/" + CLEAR_MAX_FRAME_RETRIES + ")");
+                    } else {
+                        emitLog("CLEAR: кадр №" + (clearIdx + 1) + " не доставлен — иду дальше");
+                        clearIdx++;
+                        clearFrameRetries = 0;
+                    }
+                    handler.postDelayed(SyncEngine.this::connectClear, 1500);
+                } else {
+                    emitLog("CLEAR: подбор по " + clearMac + " завершён");
                     handler.postDelayed(SyncEngine.this::clearNext, 1000);
                 }
             }
+        }
 
-            @SuppressLint("MissingPermission")
-            @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
-                BluetoothGattService svc = g.getService(SERVICE_UUID);
-                if (svc == null) { emitLog("CLEAR: служба не найдена"); g.disconnect(); return; }
-                w = svc.getCharacteristic(PWX_WRITE_UUID);
-                if (w == null) w = svc.getCharacteristic(CLASSIC_WRITE_UUID);
-                BluetoothGattCharacteristic n = svc.getCharacteristic(NOTIFY_UUID);
-                if (n != null) {
-                    g.setCharacteristicNotification(n, true);
-                    BluetoothGattDescriptor d = n.getDescriptor(CCCD_UUID);
-                    if (d != null) {
-                        d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                        g.writeDescriptor(d);
-                    }
-                }
-                if (w == null) { emitLog("CLEAR: нет write-характеристики"); g.disconnect(); return; }
-                emitLog("CLEAR: слушаю notify, начинаю кадры (" + CLEAR_CANDIDATES.length
-                        + " шт., " + (RAW_MODE ? "СЫРЫЙ режим" : "рамка frame") + ")");
-                handler.postDelayed(this::sendNext, 600);
-            }
-
-            @SuppressLint("MissingPermission")
-            private void sendNext() {
-                if (idx >= CLEAR_CANDIDATES.length) {
-                    emitLog("CLEAR: все кадры отправлены. Смотрим на значок трубки.");
-                    handler.postDelayed(() -> {
-                        try { gg.disconnect(); } catch (Exception ignored) {}
-                    }, 2500);
-                    return;
-                }
-                byte[] payload = CLEAR_CANDIDATES[idx];
-                emitLog("CLEAR кадр №" + (idx + 1) + " (" + (RAW_MODE ? "raw" : "frame") + "): " + hex(payload));
-                chunks = RAW_MODE ? chunk20(payload) : chunk20(frame(payload));
-                chunkIdx = 0;
-                retries = 0;
-                handler.postDelayed(this::writeChunk, 60);
-            }
-
-            @SuppressLint("MissingPermission")
-            private void writeChunk() {
-                if (chunks == null || chunkIdx >= chunks.size()) {
-                    idx++;
-                    handler.postDelayed(this::writeChunk, 500);
-                    return;
-                }
-                w.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                w.setValue(chunks.get(chunkIdx));
-                awaiting = true;
-                final int cIdx = chunkIdx;
-                final int stamp = ++writeSeq;
-                boolean ok = gg.writeCharacteristic(w);
-                if (!ok) {
-                    awaiting = false;
-                    retries++;
-                    if (retries > 15) {
-                        emitLog("CLEAR: кадр №" + (idx + 1) + " не прошёл, иду дальше");
-                        retries = 0;
-                        chunkIdx = chunks.size();
-                        handler.postDelayed(this::writeChunk, 50);
-                        return;
-                    }
-                    handler.postDelayed(this::writeChunk, 150);
-                } else {
-                    handler.postDelayed(() -> {
-                        if (awaiting && chunkIdx == cIdx && writeSeq == stamp) {
-                            emitLog("CLEAR: колбэка не было, переписываю чанк");
-                            writeChunk();
-                        }
-                    }, 2000);
+        @SuppressLint("MissingPermission")
+        @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
+            if (clearGatt == null) return; // соединение уже закрыли
+            BluetoothGattService svc = g.getService(SERVICE_UUID);
+            if (svc == null) { emitLog("CLEAR: служба не найдена"); clearAbandon = true; g.disconnect(); return; }
+            clearChar = svc.getCharacteristic(PWX_WRITE_UUID);
+            if (clearChar == null) clearChar = svc.getCharacteristic(CLASSIC_WRITE_UUID);
+            BluetoothGattCharacteristic n = svc.getCharacteristic(NOTIFY_UUID);
+            if (n != null) {
+                g.setCharacteristicNotification(n, true);
+                BluetoothGattDescriptor d = n.getDescriptor(CCCD_UUID);
+                if (d != null) {
+                    d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    g.writeDescriptor(d);
                 }
             }
+            if (clearChar == null) { emitLog("CLEAR: нет write-характеристики"); clearAbandon = true; g.disconnect(); return; }
+            emitLog("CLEAR: слушаю notify, начинаю кадры (всего " + CLEAR_CANDIDATES.length
+                    + ", " + (RAW_MODE ? "СЫРЫЙ режим" : "рамка frame") + "), старт с №" + (clearIdx + 1));
+            handler.postDelayed(SyncEngine.this::sendNext, 600);
+        }
 
-            @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
-                if (!awaiting) return;
-                awaiting = false;
-                if (status != 0) emitLog("CLEAR: write status=" + status);
-                chunkIdx++;
-                retries = 0;
-                handler.postDelayed(this::writeChunk, 60);
+        @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+            if (!clearAwaiting) return;
+            clearAwaiting = false;
+            if (status != 0) emitLog("CLEAR: write status=" + status);
+            clearChunkIdx++;
+            clearWriteRetries = 0;
+            if (clearChunks != null && clearChunkIdx >= clearChunks.size()) {
+                // Весь кадр доставлен — двигаем указатель сразу,
+                // чтобы обрыв соединения не «съел» прогресс
+                clearIdx++;
+                clearFrameRetries = 0;
             }
+            handler.postDelayed(SyncEngine.this::writeChunk, 60);
+        }
 
-            @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
-                emitLog("CLEAR notify: " + hex(c.getValue()) + "  ascii=" + printable(c.getValue()));
+        @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+            emitLog("CLEAR notify: " + hex(c.getValue()) + "  ascii=" + printable(c.getValue()));
+        }
+    };
+
+    @SuppressLint("MissingPermission")
+    private void sendNext() {
+        if (clearGatt == null || clearChar == null) return;
+        if (clearIdx >= CLEAR_CANDIDATES.length) {
+            emitLog("CLEAR: все кадры отправлены. Смотрим на трубку/звёздочку.");
+            final BluetoothGatt gg = clearGatt;
+            handler.postDelayed(() -> { try { gg.disconnect(); } catch (Exception ignored) {} }, 2500);
+            return;
+        }
+        byte[] payload = CLEAR_CANDIDATES[clearIdx];
+        emitLog("CLEAR кадр №" + (clearIdx + 1) + " (" + (RAW_MODE ? "raw" : "frame") + "): " + hex(payload));
+        clearChunks = RAW_MODE ? chunk20(payload) : chunk20(frame(payload));
+        clearChunkIdx = 0;
+        clearWriteRetries = 0;
+        handler.postDelayed(SyncEngine.this::writeChunk, 60);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void writeChunk() {
+        if (clearGatt == null || clearChar == null) return;
+        if (clearChunks == null || clearChunkIdx >= clearChunks.size()) {
+            // Кадр доставлен целиком — следующий берёт sendNext
+            sendNext();
+            return;
+        }
+        clearChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+        clearChar.setValue(clearChunks.get(clearChunkIdx));
+        clearAwaiting = true;
+        final int cIdx = clearChunkIdx;
+        final int stamp = ++clearWriteSeq;
+        boolean ok;
+        try { ok = clearGatt.writeCharacteristic(clearChar); } catch (Exception e) { ok = false; }
+        if (!ok) {
+            clearAwaiting = false;
+            clearWriteRetries++;
+            if (clearWriteRetries > 15) {
+                emitLog("CLEAR: кадр №" + (clearIdx + 1) + " не прошёл, иду дальше");
+                clearWriteRetries = 0;
+                clearChunkIdx = clearChunks.size();
+                clearIdx++;
+                clearFrameRetries = 0;
+                sendNext();
+                return;
             }
-        };
-
-        clearGatt = device.connectGatt(context, false, cb);
+            handler.postDelayed(SyncEngine.this::writeChunk, 150);
+        } else {
+            handler.postDelayed(() -> {
+                if (clearAwaiting && clearChunkIdx == cIdx && clearWriteSeq == stamp) {
+                    emitLog("CLEAR: колбэка не было, переписываю чанк");
+                    writeChunk();
+                }
+            }, 2000);
+        }
     }
 }
