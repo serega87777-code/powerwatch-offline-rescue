@@ -58,10 +58,9 @@ public class AutoSyncWorker extends Worker {
     // очереди (наблюдалось: рассветный синк дошёл до 21-го кадра из 33 и упал).
     private static final long SYNC_RETRY_DELAY_MS = 7000L;
 
-    // Пауза перед синком после сильной вибро-отметки: будильник на часы шлётся
-    // отдельным BLE-соединением (~15 с), синк стартует позже, чтобы соединения
-    // не столкнулись на одних часах.
-    private static final long SUN_SYNC_DELAY_S = 45L;
+    // Задержка синка после сильной отметки: будильное соединение живёт ~4-5 с,
+    // синк ставится на 45 с позже, чтобы не открыть второе соединение к тем же часам.
+    private static final long SYNC_AFTER_MARK_DELAY_SEC = 45L;
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
@@ -106,7 +105,7 @@ public class AutoSyncWorker extends Worker {
 
         // Вибро-отметка: по восходу/закату шлём команду вибрации на сами часы.
         // Ветка оставлена для теста ("sunvibe тест") и для совместимости со старыми задачами.
-        // Основной путь теперь: точный будильник SunAlarmReceiver -> сильная отметка + разовый синк.
+        // Основной путь теперь: точный будильник SunAlarmReceiver -> notifyMark + разовый синк.
         if (kind.startsWith("sunvibe")) {
             String label = kind.endsWith("sunrise") ? "восход"
                     : kind.endsWith("sunset") ? "закат" : "фоно-тест";
@@ -392,32 +391,6 @@ public class AutoSyncWorker extends Worker {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
     }
 
-    // ================== СИЛЬНАЯ ВИБРО-ОТМЕТКА НА ЧАСЫ ==================
-    // Вместо слабого кадра 84 40 шлём одноразовый будильник (маска 80) на
-    // «сейчас + 1 минута»: часы вибрируют десятью мощными толчками, слот
-    // самоуничтожается после срабатывания (проверено 28.12 макросами).
-    // Режим «пауза» уважается; запуски разнесены по времени, чтобы BLE-
-    // соединения к разным часам не накладывались друг на друга.
-
-    /** Сильная отметка всем часам (кроме паузы) через sendAlarmVibe. */
-    private static void strongMark(Context app) {
-        final SyncEngine engine = SyncEngine.get(app);
-        final Handler h = new Handler(Looper.getMainLooper());
-        final android.content.SharedPreferences sp =
-                app.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        int delay = 0;
-        for (String m : SyncEngine.savedMacs(app)) {
-            if ("pause".equals(sp.getString("mode_" + m, "normal"))) {
-                LogStore.add(app, "ALARM VIBE: " + m + " на паузе — пропущено");
-                continue;
-            }
-            final String mac = m;
-            h.postDelayed(() -> engine.sendAlarmVibe(mac), delay);
-            delay += 12000;
-        }
-        if (delay == 0) LogStore.add(app, "ALARM VIBE: часов для отметки нет");
-    }
-
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
         NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -483,6 +456,41 @@ public class AutoSyncWorker extends Worker {
 
     public static void vibrateByType(Context ctx, String type, boolean ok) {
         if (ok) Vibro.syncPattern(ctx); else Vibro.errorPattern(ctx);
+    }
+
+    /** Сильная отметка: разовый будильник «+1 минута» на каждом сохранённом часе —
+     *  десять мощных толчков, слот очищается сам после срабатывания.
+     *  Режим «пауза» пропускается, «за стеной» — нет: отметка должна приходить ко всем.
+     *  Запуски разнесены на 12 с, чтобы BLE-соединения к разным часам не наложились.
+     *  Используется и солнечной, и погодной веткой точного будильника. */
+    private static void strongMark(Context app) {
+        android.content.SharedPreferences sp =
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        Set<String> macs = SyncEngine.savedMacs(app);
+        if (macs.isEmpty()) {
+            LogStore.add(app, "Сильная отметка: список часов пуст");
+            return;
+        }
+        Handler main = new Handler(Looper.getMainLooper());
+        int i = 0;
+        for (String m : macs) {
+            String mode = sp.getString("mode_" + m, "normal");
+            if ("pause".equals(mode)) {
+                LogStore.add(app, "Сильная отметка: часы " + m + " на паузе — пропущены");
+                continue;
+            }
+            final String mac = m;
+            final long delayMs = i * 12000L;
+            i++;
+            main.postDelayed(() -> {
+                try {
+                    SyncEngine.get(app).sendAlarmVibe(mac);
+                } catch (Throwable t) {
+                    LogStore.add(app, "Сильная отметка: ошибка для " + mac + ": " + t);
+                }
+            }, delayMs);
+        }
+        LogStore.add(app, "Сильная отметка: поставлена на " + i + " час(ов)");
     }
 
     // ================== ЖИВАЯ СВОДКА «СОЛНЦЕ» ==================
@@ -709,8 +717,7 @@ public class AutoSyncWorker extends Worker {
     // Вибро-отметки восход/закат срабатывают минута в минуту:
     // будильник (AlarmManager.setExactAndAllowWhileIdle) бьёт в момент события
     // СО СДВИГОМ +5 минут (поправка живёт в SunTimes.nextEvent),
-    // шлёт сильную вибрацию на часы (одноразовый будильник) и ставит синк
-    // в очередь WorkManager с задержкой (чтобы BLE-соединения не столкнулись).
+    // шлёт уведомление-вибрацию и ставит синк в очередь WorkManager.
     // Сам синк остаётся в WorkManager — ему точность не критична.
 
     /** Приёмник точного будильника: вибро-отметка + синк + планирование следующего события.
@@ -777,8 +784,6 @@ public class AutoSyncWorker extends Worker {
                     LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
                 } else {
                     LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
-                    // Сильная отметка: одноразовый будильник на «сейчас + 1 минута»
-                    // вместо слабого кадра 84 40. Слот самоуничтожается после срабатывания.
                     strongMark(app);
                     notifyMark(app, label, true, eventTime);
                 }
@@ -787,8 +792,8 @@ public class AutoSyncWorker extends Worker {
             }
 
             // Синк — через WorkManager: переживёт Doze и не тормозит приёмник.
-            // Задержка 45 с: будильник шлётся отдельным BLE-соединением (~15 с),
-            // синк стартует позже, чтобы два соединения к одним часам не столкнулись.
+            // Ставится с задержкой, чтобы не открыть второе соединение к часам,
+            // пока идёт будильное соединение сильной отметки.
             try {
                 Data data = new Data.Builder()
                         .putString(KEY_TYPE, label.equals("восход") ? "sunrise" : "sunset")
@@ -797,8 +802,9 @@ public class AutoSyncWorker extends Worker {
                         .build();
                 WorkManager.getInstance(app).enqueue(
                         new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
-                                .setInitialDelay(SUN_SYNC_DELAY_S, TimeUnit.SECONDS)
-                                .setInputData(data).build());
+                                .setInputData(data)
+                                .setInitialDelay(SYNC_AFTER_MARK_DELAY_SEC, TimeUnit.SECONDS)
+                                .build());
             } catch (Exception e) {
                 LogStore.add(app, "Будильник: не удалось поставить синк в очередь");
             }
@@ -811,10 +817,8 @@ public class AutoSyncWorker extends Worker {
     // Тот же приёмник SunAlarmReceiver (доп. манифеста не требует), тот же
     // точный будильник, только от аларма отличается типом "weather" и тем,
     // что время берётся из прогноза (Weather.scheduledVibeAt).
-    // Пока оставлен слабый кадр 84 40 (уйдёт с синком). Перевести на сильный
-    // будильник можно тем же вызовом strongMark(app) вместо queueVibe.
 
-    /** Погодная ветка будильника: обещанный дождь/снег наступил — шлём VIBE x15. */
+    /** Погодная ветка будильника: обещанный дождь/снег наступил — шлём сильную отметку. */
     private static void handleWeatherAlarm(Context app, Intent intent) {
         android.content.SharedPreferences sp =
                 app.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -847,15 +851,16 @@ public class AutoSyncWorker extends Worker {
                 String when = new SimpleDateFormat("HH:mm", Locale.getDefault())
                         .format(new Date(eventTime));
                 LogStore.add(app, "Погодная отметка (осадки, " + when
-                        + "): точный будильник сработал — команда на часы");
-                SyncEngine.get(app).queueVibe(new byte[] {(byte)0x84, (byte)0x40});
+                        + "): точный будильник сработал — сильная отметка на часы");
+                strongMark(app);
                 notifyMark(app, "осадки " + when, true, eventTime);
             }
         } else {
             LogStore.add(app, "Погодная отметка: выключена галочкой");
         }
 
-        // Синк — команда VIBE из очереди уйдёт на часы вместе с обычным прогоном.
+        // Синк — с той же задержкой 45 с, что и после солнечной отметки:
+        // сильная отметка поднимает свои соединения, им нельзя мешать.
         try {
             Data data = new Data.Builder()
                     .putString(KEY_TYPE, "weather")
@@ -864,7 +869,9 @@ public class AutoSyncWorker extends Worker {
                     .build();
             WorkManager.getInstance(app).enqueue(
                     new OneTimeWorkRequest.Builder(AutoSyncWorker.class)
-                            .setInputData(data).build());
+                            .setInputData(data)
+                            .setInitialDelay(SYNC_AFTER_MARK_DELAY_SEC, TimeUnit.SECONDS)
+                            .build());
         } catch (Exception e) {
             LogStore.add(app, "Погодный будильник: не удалось поставить синк в очередь");
         }
