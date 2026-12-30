@@ -847,7 +847,6 @@ private void vibrate(long ms, int repeat) {
             private boolean alarmSent = false;
                 private volatile boolean connectedFlag = false;
     private BluetoothGatt gHolder = null;
-
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     connectedFlag = true;
@@ -909,8 +908,8 @@ private void vibrate(long ms, int repeat) {
         // Контроль подключения: если за 15 с не подключились — один ретрай,
         // потом честно фиксируем провал в журнале (раньше здесь была вечная тишина).
         handler.postDelayed(() -> {
-            if (cb.connectedFlag) return;
-            if (cb.gHolder != null) { try { cb.gHolder.close(); } catch (Exception ignored) {} }
+                  if (cb.connectedFlag) return;
+      if (cb.gHolder != null) { try { cb.gHolder.close(); } catch (Exception ignored) {} }
             if (attempt == 0) {
                 emitLog("ALARM VIBE: " + mac + " — не подключились за 15 с, ретрай через 5 с");
                 handler.postDelayed(() -> sendAlarmVibe(mac, 1), 5000);
