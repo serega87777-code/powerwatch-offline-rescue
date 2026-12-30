@@ -845,13 +845,13 @@ private void vibrate(long ms, int repeat) {
             private List<byte[]> initChunks = null;
             private int initIdx = 0;
             private boolean alarmSent = false;
-            private volatile boolean connected = false;
-            private BluetoothGatt gRef = null;
+            private volatile boolean connectedFlag = false;
+            private BluetoothGatt gHolder = null;
 
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    connected = true;
-                    gRef = g;
+                    connectedFlag = true;
+                    gHolder = g;
                     g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("ALARM VIBE: отключились");
