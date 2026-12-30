@@ -482,6 +482,8 @@ public class AutoSyncWorker extends Worker {
             final String mac = m;
             final long delayMs = i * 12000L;
             i++;
+            LogStore.add(app, "Сильная отметка: " + mac + " — sendAlarmVibe через "
+                    + (delayMs / 1000) + " с");
             main.postDelayed(() -> {
                 try {
                     SyncEngine.get(app).sendAlarmVibe(mac);
@@ -784,6 +786,8 @@ public class AutoSyncWorker extends Worker {
                     LogStore.add(app, "Не беспокоить активно — вибрация на часы пропущена");
                 } else {
                     LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
+                    LogStore.add(app, "Вибро-отметка (" + label + "): дельта до события "
+                            + ((eventTime - now) / 1000L) + " с");
                     strongMark(app);
                     notifyMark(app, label, true, eventTime);
                 }

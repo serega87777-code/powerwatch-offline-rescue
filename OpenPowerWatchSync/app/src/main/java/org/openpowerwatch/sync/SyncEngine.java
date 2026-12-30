@@ -231,8 +231,16 @@ public class SyncEngine {
         handler.post(() -> { try { Listener l = listener; if (l != null) l.onStatus(s); } catch (Exception ignored) {} });
     }
 
+    // Фон: если слушателя нет (приложение в фоне, приёмник будильника) —
+    // строка всё равно попадает в журнал, а не умирает молча.
     private void emitLog(final String s) {
-        handler.post(() -> { try { Listener l = listener; if (l != null) l.onLog(s); } catch (Exception ignored) {} });
+        handler.post(() -> {
+            try {
+                Listener l = listener;
+                if (l != null) l.onLog(s);
+                else LogStore.add(context, s);
+            } catch (Exception ignored) {}
+        });
     }
 
     @SuppressLint("MissingPermission")
@@ -808,8 +816,13 @@ private void vibrate(long ms, int repeat) {
     // Маска 80 = разовый, слот очищается сам после срабатывания (проверено 28.12).
     // Вызов: SyncEngine.get(context).sendAlarmVibe("0C:F3:EE:00:F0:56");
     // ==========================================================
-    @SuppressLint("MissingPermission")
     public void sendAlarmVibe(String mac) {
+        sendAlarmVibe(mac, 0);
+    }
+
+    @SuppressLint("MissingPermission")
+    public void sendAlarmVibe(String mac, int attempt) {
+        if (attempt > 0) emitLog("ALARM VIBE: попытка " + (attempt + 1) + " для " + mac);
         if (isTimeOnlyMac(context, mac)) {
             emitLog("ALARM VIBE: пропущено — " + mac + " в режиме «только время»");
             return;
@@ -832,9 +845,13 @@ private void vibrate(long ms, int repeat) {
             private List<byte[]> initChunks = null;
             private int initIdx = 0;
             private boolean alarmSent = false;
+            private volatile boolean connected = false;
+            private BluetoothGatt gRef = null;
 
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    connected = true;
+                    gRef = g;
                     g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("ALARM VIBE: отключились");
@@ -888,6 +905,19 @@ private void vibrate(long ms, int repeat) {
         };
 
         device.connectGatt(context, false, cb);
+
+        // Контроль подключения: если за 15 с не подключились — один ретрай,
+        // потом честно фиксируем провал в журнале (раньше здесь была вечная тишина).
+        handler.postDelayed(() -> {
+            if (cb.connected) return;
+            if (cb.gRef != null) { try { cb.gRef.close(); } catch (Exception ignored) {} }
+            if (attempt == 0) {
+                emitLog("ALARM VIBE: " + mac + " — не подключились за 15 с, ретрай через 5 с");
+                handler.postDelayed(() -> sendAlarmVibe(mac, 1), 5000);
+            } else {
+                emitLog("ALARM VIBE: " + mac + " — так и не подключились, отметка пропущена");
+            }
+        }, 15000);
     }
 
     /** Будильник «сейчас + 1 минута», маска 80 (разовый). 20 байт, сырой кадр. */
