@@ -839,18 +839,19 @@ private void vibrate(long ms, int repeat) {
         final byte[] alarm = buildAlarmPayloadOneShot();
         emitLog("ALARM VIBE: " + mac + ", будильник на " + (alarm[7] & 0xff) + ":"
                 + String.format(Locale.US, "%02d", alarm[8] & 0xff) + " UTC");
-
+       final boolean[] connOk = { false };
+       final BluetoothGatt[] gLink = { null };
+        
         BluetoothGattCallback cb = new BluetoothGattCallback() {
             private BluetoothGattCharacteristic w = null;
             private List<byte[]> initChunks = null;
             private int initIdx = 0;
             private boolean alarmSent = false;
-                private volatile boolean connectedFlag = false;
-    private BluetoothGatt gHolder = null;
+                
             @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    connectedFlag = true;
-                    gHolder = g;
+                connOk[0] = true;
+                 gLink[0] = g;
                     g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     emitLog("ALARM VIBE: отключились");
@@ -908,9 +909,9 @@ private void vibrate(long ms, int repeat) {
         // Контроль подключения: если за 15 с не подключились — один ретрай,
         // потом честно фиксируем провал в журнале (раньше здесь была вечная тишина).
         handler.postDelayed(() -> {
-                  if (cb.connectedFlag) return;
-      if (cb.gHolder != null) { try { cb.gHolder.close(); } catch (Exception ignored) {} }
-            if (attempt == 0) {
+         if (connOk[0]) return;
+        if (gLink[0] != null) { try { gLink[0].close(); } catch (Exception ignored) {} }
+        if (attempt == 0) {
                 emitLog("ALARM VIBE: " + mac + " — не подключились за 15 с, ретрай через 5 с");
                 handler.postDelayed(() -> sendAlarmVibe(mac, 1), 5000);
             } else {
