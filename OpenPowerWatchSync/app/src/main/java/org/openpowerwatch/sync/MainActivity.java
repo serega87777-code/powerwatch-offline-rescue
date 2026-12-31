@@ -423,7 +423,7 @@ public class MainActivity extends Activity {
             return true;
         }
         if ("night".equals(mode)) {
-            log(app, "ПРОПУСК: Часы " + mac + " за стеной (только ночью) — синк пропущен");
+            log("ПРОПУСК: Часы " + mac + " за стеной (только ночью) — синк пропущен");
             return true;
         }
         return false;
