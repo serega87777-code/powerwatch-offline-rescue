@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -50,6 +51,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
@@ -372,6 +374,30 @@ public class MainActivity extends Activity {
         collapseTimers.clear();
         uiHook = null;
         if (engine != null) engine.setListener(null);
+    }
+
+    // ================== РЕВИЗОР (САМОПРОВЕРКА) ==================
+
+    /** Запускает SelfCheck в фоновом потоке: запросы к WorkManager блокирующие,
+     *  из главного потока они дали бы ANR. Отчёт — в диалог с кнопкой
+     *  «Скопировать». Read-only: ничего не меняет и не отключает. */
+    private void runSelfCheck() {
+        Executors.newSingleThreadExecutor().execute(() -> {
+            final String report = SelfCheck.runChecksText(this);
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle("Ревизор")
+                    .setMessage(report)
+                    .setPositiveButton("Скопировать", (d, w) -> {
+                        ClipboardManager cm =
+                                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("SelfCheck", report));
+                            setStatus("Отчёт ревизора скопирован");
+                        }
+                    })
+                    .setNegativeButton("Закрыть", null)
+                    .show());
+        });
     }
 
     // ================== АВТОСХЛОПЫВАНИЕ СЕКЦИЙ ==================
@@ -832,6 +858,11 @@ public class MainActivity extends Activity {
             AutoSyncWorker.runOnceNow(this);
         });
         root.addView(testAutoButton);
+
+        // Ревизор: кнопка под «Тест автосинка сейчас», как договаривались.
+        Button selfCheckButton = styledButton("Ревизор (самопроверка)", btn, text);
+        selfCheckButton.setOnClickListener(v -> runSelfCheck());
+        root.addView(selfCheckButton);
 
         Button clearButton = styledButton("Очистить список часов", btn, text);
         clearButton.setOnClickListener(v -> {
