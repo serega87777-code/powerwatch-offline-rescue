@@ -45,6 +45,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -63,6 +64,10 @@ public class MainActivity extends Activity {
     private static final int REQ_FOLDER = 103;
     private static final long RUN_STUCK_MS = 210000;
 
+    /** Как у секунд в системных часах: секция открылась — и через 5 минут
+     *  сама закрылась. У каждой секции таймер свой. */
+    private static final long SECTION_AUTO_COLLAPSE_MS = 5 * 60 * 1000L;
+
     private TextView status;
     private TextView autoStatus;
     private TextView devicesView;
@@ -71,6 +76,7 @@ public class MainActivity extends Activity {
     private TextView logTitle;
     private ScrollView logScroll;
     private boolean logExpanded = false;
+    private final Map<View, Runnable> collapseTimers = new HashMap<>();
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
@@ -360,6 +366,9 @@ public class MainActivity extends Activity {
         super.onDestroy();
         stopGnssStatus();
         uiTick.removeCallbacks(tickRunner);
+        // Таймеры автосхлопывания: снимаем, чтобы не оставить висеть.
+        for (Runnable r : collapseTimers.values()) uiTick.removeCallbacks(r);
+        collapseTimers.clear();
         uiHook = null;
         if (engine != null) engine.setListener(null);
     }
@@ -625,6 +634,63 @@ public class MainActivity extends Activity {
         return lp;
     }
 
+    // ================== АВТОСХЛОПЫВАНИЕ СЕКЦИЙ ==================
+    // Как у секунд в системных часах: открыл — через 5 минут закрылось само.
+    // Таймер у каждой секции свой: открыли «Тесты вибро», потом «Журнал» —
+    // закроются не одновременно, а каждая по своим пяти минутам.
+    // Повторное открытие секции продлевает её отсчёт (старый таймер снимается),
+    // ручное закрытие кликом по заголовку тоже снимает таймер.
+
+    private void toggleSection(View content) {
+        if (content.getVisibility() == View.VISIBLE) {
+            content.setVisibility(View.GONE);
+            cancelCollapseTimer(content);
+        } else {
+            content.setVisibility(View.VISIBLE);
+            scheduleAutoCollapse(content);
+        }
+    }
+
+    private void scheduleAutoCollapse(View content) {
+        cancelCollapseTimer(content);
+        Runnable r = () -> {
+            collapseTimers.remove(content);
+            if (content == logScroll) collapseJournal();
+            else content.setVisibility(View.GONE);
+        };
+        collapseTimers.put(content, r);
+        uiTick.postDelayed(r, SECTION_AUTO_COLLAPSE_MS);
+    }
+
+    private void cancelCollapseTimer(View content) {
+        Runnable old = collapseTimers.remove(content);
+        if (old != null) uiTick.removeCallbacks(old);
+    }
+
+    private void toggleJournal() {
+        if (logExpanded) {
+            collapseJournal();
+            cancelCollapseTimer(logScroll);
+        } else {
+            logExpanded = true;
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
+            logScroll.setLayoutParams(lp);
+            logTitle.setText("Журнал ▾ (нажмите — свернуть)");
+            // При развороте сразу показываем свежие записи (низ журнала).
+            logScroll.post(() -> logScroll.scrollTo(0, logScroll.getChildAt(0).getHeight()));
+            scheduleAutoCollapse(logScroll);
+        }
+    }
+
+    private void collapseJournal() {
+        logExpanded = false;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+        lp.height = dp(240);
+        logScroll.setLayoutParams(lp);
+        logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
+    }
+
     private void buildUi() {
         int p = palette();
         int bg = C[p][BG], input = C[p][INPUT], btn = C[p][BTN], text = C[p][TEXT], dim = C[p][DIM];
@@ -778,8 +844,8 @@ public class MainActivity extends Activity {
         modesButton.setOnClickListener(v -> showModeChooser());
         faceContainer.addView(modesButton);
 
-        faceTitle.setOnClickListener(v ->
-            faceContainer.setVisibility(faceContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        // Клик по заголовку открывает секцию; через 5 минут она закроется сама.
+        faceTitle.setOnClickListener(v -> toggleSection(faceContainer));
 
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
@@ -936,8 +1002,8 @@ public class MainActivity extends Activity {
         });
         testContainer.addView(testAlarm);
 
-        testHeader.setOnClickListener(v ->
-            testContainer.setVisibility(testContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        // Клик по заголовку открывает секцию; через 5 минут она закроется сама.
+        testHeader.setOnClickListener(v -> toggleSection(testContainer));
 
         TextView backupHeader = new TextView(this);
         backupHeader.setText("Бэкап и журнал ▸");
@@ -983,8 +1049,8 @@ public class MainActivity extends Activity {
         });
         backupContainer.addView(backupNowButton);
 
-        backupHeader.setOnClickListener(v ->
-            backupContainer.setVisibility(backupContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        // Клик по заголовку открывает секцию; через 5 минут она закроется сама.
+        backupHeader.setOnClickListener(v -> toggleSection(backupContainer));
 
         status = new TextView(this);
         status.setTextSize(18);
@@ -998,6 +1064,7 @@ public class MainActivity extends Activity {
         // Журнал: тот же шрифт и цвет, что были. По нажатию на заголовок окно
         // разворачивается почти на весь экран — текст поднимается к верхней
         // части экрана, удобно для скриншотов. Ещё нажатие — сворачивает.
+        // Через 5 минут развёрнутый журнал свернётся сам, как и остальные секции.
         logTitle = new TextView(this);
         logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
         logTitle.setTextSize(15);
@@ -1026,21 +1093,7 @@ public class MainActivity extends Activity {
         });
         root.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
-        logTitle.setOnClickListener(v -> {
-            logExpanded = !logExpanded;
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
-            lp.height = logExpanded
-                    ? (int) (getResources().getDisplayMetrics().heightPixels * 0.82f)
-                    : dp(240);
-            logScroll.setLayoutParams(lp);
-            logTitle.setText(logExpanded
-                    ? "Журнал ▾ (нажмите — свернуть)"
-                    : "Журнал ▸ (нажмите — развернуть на весь экран)");
-            if (logExpanded) {
-                // При развороте сразу показываем свежие записи (низ журнала).
-                logScroll.post(() -> logScroll.scrollTo(0, logScroll.getChildAt(0).getHeight()));
-            }
-        });
+        logTitle.setOnClickListener(v -> toggleJournal());
 
         ScrollView outer = new ScrollView(this);
         outer.addView(root);
