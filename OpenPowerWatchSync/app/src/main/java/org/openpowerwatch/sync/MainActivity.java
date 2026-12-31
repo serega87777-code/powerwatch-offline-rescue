@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothDevice;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -21,7 +22,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -29,6 +29,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -50,8 +51,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Executors;
+import java.util.Set;
 
 public class MainActivity extends Activity {
 
@@ -66,18 +67,22 @@ public class MainActivity extends Activity {
     private static final int REQ_FOLDER = 103;
     private static final long RUN_STUCK_MS = 210000;
 
-    // Автосхлопывание секций: как секунды в системных часах — развёл и через
-    // 5 минут само закрылось. У каждой секции свой таймер.
-    private static final long AUTO_COLLAPSE_MS = 5 * 60 * 1000L;
+    /** Как у секунд в системных часах: секция открылась — и через 5 минут
+     *  сама закрылась. У каждой секции таймер свой. */
+    private static final long SECTION_AUTO_COLLAPSE_MS = 5 * 60 * 1000L;
 
     private TextView status;
     private TextView autoStatus;
     private TextView devicesView;
     private TextView sunStatus;
     private TextView logView;
+    // Временная строка подтверждения копирования: появляется и исчезает сама.
+    private TextView copyNote;
+    private Runnable copyNoteHide;
     private TextView logTitle;
     private ScrollView logScroll;
     private boolean logExpanded = false;
+    private final Map<View, Runnable> collapseTimers = new HashMap<>();
     private EditText macInput;
     private CheckBox autoBox;
     private CheckBox buzzBox;
@@ -246,9 +251,6 @@ public class MainActivity extends Activity {
         }
     };
 
-    // Таймеры автосхлопывания: ключ — содержимое секции (или "log" для журнала)
-    private final Map<Object, Runnable> collapseTimers = new HashMap<>();
-
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
         @Override public void onStatus(String s) {
             if (s != null && s.startsWith("Connecting to")) {
@@ -370,64 +372,11 @@ public class MainActivity extends Activity {
         super.onDestroy();
         stopGnssStatus();
         uiTick.removeCallbacks(tickRunner);
+        // Таймеры автосхлопывания: снимаем, чтобы не оставить висеть.
         for (Runnable r : collapseTimers.values()) uiTick.removeCallbacks(r);
         collapseTimers.clear();
         uiHook = null;
         if (engine != null) engine.setListener(null);
-    }
-
-    // ================== РЕВИЗОР (САМОПРОВЕРКА) ==================
-
-    /** Запускает SelfCheck в фоновом потоке: запросы к WorkManager блокирующие,
-     *  из главного потока они дали бы ANR. Отчёт — в диалог с кнопкой
-     *  «Скопировать». Read-only: ничего не меняет и не отключает. */
-    private void runSelfCheck() {
-        Executors.newSingleThreadExecutor().execute(() -> {
-            final String report = SelfCheck.runChecksText(this);
-            runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle("Ревизор")
-                    .setMessage(report)
-                    .setPositiveButton("Скопировать", (d, w) -> {
-                        ClipboardManager cm =
-                                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("SelfCheck", report));
-                            setStatus("Отчёт ревизора скопирован");
-                        }
-                    })
-                    .setNegativeButton("Закрыть", null)
-                    .show());
-        });
-    }
-
-    // ================== АВТОСХЛОПЫВАНИЕ СЕКЦИЙ ==================
-
-    /** Клик по заголовку: открыл — таймер на 5 минут, закрыл — таймер снят.
-     *  Повторное открытие продлевает отсчёт: старый таймер снимается. */
-    private void toggleSection(LinearLayout content) {
-        boolean open = content.getVisibility() == View.VISIBLE;
-        content.setVisibility(open ? View.GONE : View.VISIBLE);
-        Runnable old = collapseTimers.remove(content);
-        if (old != null) uiTick.removeCallbacks(old);
-        if (!open) {
-            Runnable r = () -> {
-                content.setVisibility(View.GONE);
-                collapseTimers.remove(content);
-            };
-            collapseTimers.put(content, r);
-            uiTick.postDelayed(r, AUTO_COLLAPSE_MS);
-        }
-    }
-
-    /** Журнал сворачивается правильно: высота возвращается к 240 dp,
-     *  надпись заголовка — к развёрнутому состоянию. */
-    private void collapseLog() {
-        logExpanded = false;
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
-        lp.height = dp(240);
-        logScroll.setLayoutParams(lp);
-        logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
-        collapseTimers.remove("log");
     }
 
     private void loadLogHistory() {
@@ -455,9 +404,50 @@ public class MainActivity extends Activity {
         for (String l : lines) sb.append(l).append("\n");
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) { fail("Буфер обмена недоступен"); return; }
-        cm.setPrimaryClip(ClipData.newPlainText("OpenPWSync log", sb.toString()));
+        ClipData cd = ClipData.newPlainText("OpenPWSync log", sb.toString());
+        // Белая «портянка» — это системный превью буфера обмена (Android 13+).
+        // Флаг sensitive прячет содержимое: система покажет скромную плашку
+        // «Содержимое скрыто» вместо всего журнала.
+        if (Build.VERSION.SDK_INT >= 33) {
+            cd.getDescription().getExtras().putBoolean(
+                    ClipDescription.EXTRA_IS_SENSITIVE, true);
+        }
+        cm.setPrimaryClip(cd);
         setStatus("Журнал скопирован (" + lines.size() + " записей)");
+        showCopyNote("Журнал скопирован: " + lines.size()
+                + " записей — в буфере обмена. Строка исчезнет через 5 минут.");
         log("Журнал скопирован в буфер обмена (" + lines.size() + " записей)");
+    }
+
+    /** Своя тихая строка вместо системной портянки: показать и убрать через 5 минут. */
+    private void showCopyNote(String text) {
+        if (copyNote == null) return;
+        copyNote.setText(text);
+        copyNote.setVisibility(View.VISIBLE);
+        if (copyNoteHide != null) uiTick.removeCallbacks(copyNoteHide);
+        copyNoteHide = () -> {
+            if (copyNote != null) copyNote.setVisibility(View.GONE);
+        };
+        uiTick.postDelayed(copyNoteHide, AUTO_COLLAPSE_MS);
+    }
+
+    /** Ревизор: read-only самопроверка. Запросы к WorkManager блокирующие,
+     *  поэтому выполняются в фоновом потоке — иначе ANR из главного. */
+    private void runSelfCheck() {
+        Executors.newSingleThreadExecutor().execute(() -> {
+            final String report = SelfCheck.runChecksText(this);
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle("Ревизор")
+                    .setMessage(report)
+                    .setPositiveButton("Скопировать", (d, w) -> {
+                        ClipboardManager cm =
+                                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(
+                                ClipData.newPlainText("SelfCheck", report));
+                    })
+                    .setNegativeButton("Закрыть", null)
+                    .show());
+        });
     }
 
     private int palette() {
@@ -691,6 +681,63 @@ public class MainActivity extends Activity {
         return lp;
     }
 
+    // ================== АВТОСХЛОПЫВАНИЕ СЕКЦИЙ ==================
+    // Как у секунд в системных часах: открыл — через 5 минут закрылось само.
+    // Таймер у каждой секции свой: открыли «Тесты вибро», потом «Журнал» —
+    // закроются не одновременно, а каждая по своим пяти минутам.
+    // Повторное открытие секции продлевает её отсчёт (старый таймер снимается),
+    // ручное закрытие кликом по заголовку тоже снимает таймер.
+
+    private void toggleSection(View content) {
+        if (content.getVisibility() == View.VISIBLE) {
+            content.setVisibility(View.GONE);
+            cancelCollapseTimer(content);
+        } else {
+            content.setVisibility(View.VISIBLE);
+            scheduleAutoCollapse(content);
+        }
+    }
+
+    private void scheduleAutoCollapse(View content) {
+        cancelCollapseTimer(content);
+        Runnable r = () -> {
+            collapseTimers.remove(content);
+            if (content == logScroll) collapseJournal();
+            else content.setVisibility(View.GONE);
+        };
+        collapseTimers.put(content, r);
+        uiTick.postDelayed(r, SECTION_AUTO_COLLAPSE_MS);
+    }
+
+    private void cancelCollapseTimer(View content) {
+        Runnable old = collapseTimers.remove(content);
+        if (old != null) uiTick.removeCallbacks(old);
+    }
+
+    private void toggleJournal() {
+        if (logExpanded) {
+            collapseJournal();
+            cancelCollapseTimer(logScroll);
+        } else {
+            logExpanded = true;
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
+            logScroll.setLayoutParams(lp);
+            logTitle.setText("Журнал ▾ (нажмите — свернуть)");
+            // При развороте сразу показываем свежие записи (низ журнала).
+            logScroll.post(() -> logScroll.scrollTo(0, logScroll.getChildAt(0).getHeight()));
+            scheduleAutoCollapse(logScroll);
+        }
+    }
+
+    private void collapseJournal() {
+        logExpanded = false;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+        lp.height = dp(240);
+        logScroll.setLayoutParams(lp);
+        logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
+    }
+
     private void buildUi() {
         int p = palette();
         int bg = C[p][BG], input = C[p][INPUT], btn = C[p][BTN], text = C[p][TEXT], dim = C[p][DIM];
@@ -708,16 +755,15 @@ public class MainActivity extends Activity {
             });
         }
 
-        // Строка MAC: пустая и неактивная. Адрес хранится и берётся из настроек
-        // (last_mac), на экране поля нет — ни подсказки, ни текста.
         macInput = new EditText(this);
+        macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
         macInput.setSingleLine(true);
         macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         macInput.setTextColor(text);
+        macInput.setHintTextColor(dim);
         macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
-        macInput.setText("");
-        macInput.setEnabled(false);
-        macInput.setFocusable(false);
+        macInput.setText(getPrefs().getString("last_mac", ""));
+        macInput.setOnLongClickListener(v -> { toggleTests(); return true; });
         root.addView(macInput);
 
         scanButton = styledButton("Сканировать / выбрать часы", btn, text);
@@ -845,6 +891,7 @@ public class MainActivity extends Activity {
         modesButton.setOnClickListener(v -> showModeChooser());
         faceContainer.addView(modesButton);
 
+        // Клик по заголовку открывает секцию; через 5 минут она закроется сама.
         faceTitle.setOnClickListener(v -> toggleSection(faceContainer));
 
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
@@ -859,10 +906,18 @@ public class MainActivity extends Activity {
         });
         root.addView(testAutoButton);
 
-        // Ревизор: кнопка под «Тест автосинка сейчас», как договаривались.
-        Button selfCheckButton = styledButton("Ревизор (самопроверка)", btn, text);
-        selfCheckButton.setOnClickListener(v -> runSelfCheck());
-        root.addView(selfCheckButton);
+        Button btnSelfCheck = styledButton("Ревизор (самопроверка)", btn, text);
+        btnSelfCheck.setOnClickListener(v -> runSelfCheck());
+        root.addView(btnSelfCheck);
+
+        // Подтверждение копирования журнала: тихая зелёная строка под ревизором,
+        // исчезает сама через AUTO_COLLAPSE_MS (те же 5 минут, что у секций).
+        copyNote = new TextView(this);
+        copyNote.setTextSize(14);
+        copyNote.setTextColor(C[p][OK]);
+        copyNote.setPadding(0, dp(2), 0, dp(2));
+        copyNote.setVisibility(View.GONE);
+        root.addView(copyNote);
 
         Button clearButton = styledButton("Очистить список часов", btn, text);
         clearButton.setOnClickListener(v -> {
@@ -1007,6 +1062,7 @@ public class MainActivity extends Activity {
         });
         testContainer.addView(testAlarm);
 
+        // Клик по заголовку открывает секцию; через 5 минут она закроется сама.
         testHeader.setOnClickListener(v -> toggleSection(testContainer));
 
         TextView backupHeader = new TextView(this);
@@ -1053,6 +1109,7 @@ public class MainActivity extends Activity {
         });
         backupContainer.addView(backupNowButton);
 
+        // Клик по заголовку открывает секцию; через 5 минут она закроется сама.
         backupHeader.setOnClickListener(v -> toggleSection(backupContainer));
 
         status = new TextView(this);
@@ -1067,6 +1124,7 @@ public class MainActivity extends Activity {
         // Журнал: тот же шрифт и цвет, что были. По нажатию на заголовок окно
         // разворачивается почти на весь экран — текст поднимается к верхней
         // части экрана, удобно для скриншотов. Ещё нажатие — сворачивает.
+        // Через 5 минут развёрнутый журнал свернётся сам, как и остальные секции.
         logTitle = new TextView(this);
         logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
         logTitle.setTextSize(15);
@@ -1095,27 +1153,7 @@ public class MainActivity extends Activity {
         });
         root.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
-        logTitle.setOnClickListener(v -> {
-            logExpanded = !logExpanded;
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
-            lp.height = logExpanded
-                    ? (int) (getResources().getDisplayMetrics().heightPixels * 0.82f)
-                    : dp(240);
-            logScroll.setLayoutParams(lp);
-            logTitle.setText(logExpanded
-                    ? "Журнал ▾ (нажмите — свернуть)"
-                    : "Журнал ▸ (нажмите — развернуть на весь экран)");
-            // Свой таймер на 5 минут: сняли старый, если был
-            Runnable old = collapseTimers.remove("log");
-            if (old != null) uiTick.removeCallbacks(old);
-            if (logExpanded) {
-                // При развороте сразу показываем свежие записи (низ журнала).
-                logScroll.post(() -> logScroll.scrollTo(0, logScroll.getChildAt(0).getHeight()));
-                Runnable r = this::collapseLog;
-                collapseTimers.put("log", r);
-                uiTick.postDelayed(r, AUTO_COLLAPSE_MS);
-            }
-        });
+        logTitle.setOnClickListener(v -> toggleJournal());
 
         ScrollView outer = new ScrollView(this);
         outer.addView(root);
@@ -1197,6 +1235,15 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(2);
         b.setLayoutParams(lp);
         return b;
+    }
+
+    private void toggleTests() {
+        testsVisible = !testsVisible;
+        int vis = testsVisible ? View.VISIBLE : View.GONE;
+        cbShowCountdown.setVisibility(vis);
+        log(testsVisible
+                ? "Галочка отсчёта показана"
+                : "Галочка отсчёта скрыта");
     }
 
     private void exportSettings() {
@@ -1312,6 +1359,7 @@ public class MainActivity extends Activity {
                             .putString("mode_" + m, prefs.optString("mode_" + m, "normal")).apply();
                 }
             }
+            macInput.setText(getPrefs().getString("last_mac", ""));
             buzzBox.setChecked(getPrefs().getBoolean("vibrate_on_sync", true));
             autoBox.setChecked(getPrefs().getBoolean("autosync", false));
             refreshFaceButtons();
@@ -1348,8 +1396,7 @@ public class MainActivity extends Activity {
                 .setAdapter(arr, (d, which) -> {
                     BluetoothDevice dev = found.get(keys.get(which));
                     String addr = SyncEngine.safeAddress(dev);
-                    // Поле на экране пустое и неактивное — адрес уходит только
-                    // в настройки, откуда его берёт синк.
+                    macInput.setText(addr);
                     getPrefs().edit().putString("last_mac", addr).apply();
                     SyncEngine.addSavedMac(this, addr);
                     log("Выбрано и сохранено: " + keys.get(which));
@@ -1359,12 +1406,8 @@ public class MainActivity extends Activity {
     }
 
     private void syncNow() {
-        // Поле MAC на экране неактивно: адрес берём из сохранённого last_mac.
-        String mac = getPrefs().getString("last_mac", "");
-        if (mac.length() != 17) {
-            fail("Сначала выберите часы кнопкой «Сканировать / выбрать часы»");
-            return;
-        }
+        String mac = macInput.getText().toString().trim().toUpperCase(Locale.US);
+        if (mac.length() != 17) { fail("Сначала выберите устройство или введите MAC"); return; }
         if (modeBlocksSync(mac)) return;
         engine.clearQueue();
         engine.queueMac(mac);
