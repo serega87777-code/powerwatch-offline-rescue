@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 102;
     private static final int REQ_FOLDER = 103;
     private static final long RUN_STUCK_MS = 210000;
+    private static final long AUTO_COLLAPSE_MS = 5 * 60 * 1000L;
 
     /** Как у секунд в системных часах: секция открылась — и через 5 минут
      *  сама закрылась. У каждой секции таймер свой. */
