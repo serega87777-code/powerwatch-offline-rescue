@@ -64,8 +64,9 @@ public class MainActivity extends Activity {
     private static final int REQ_FOLDER = 103;
     private static final long RUN_STUCK_MS = 210000;
 
-    // Автосхлопывание секций: у каждой — свой таймер, как у секунд в шторке.
-    private static final long AUTO_COLLAPSE_MS = 5 * 60 * 1000L; // 5 минут
+    // Автосхлопывание секций: как секунды в системных часах — развёл и через
+    // 5 минут само закрылось. У каждой секции свой таймер.
+    private static final long AUTO_COLLAPSE_MS = 5 * 60 * 1000L;
 
     private TextView status;
     private TextView autoStatus;
@@ -226,6 +227,7 @@ public class MainActivity extends Activity {
     private Button backupFolderButton;
     private Button backupNowButton;
     private Button[] faceButtons;
+    private boolean testsVisible = false;
 
     private boolean gpsWaiting = false;
     private TextView gpsStatus;
@@ -242,48 +244,8 @@ public class MainActivity extends Activity {
         }
     };
 
-    // ================== АВТОСХЛОПЫВАНИЕ СЕКЦИЙ ==================
-    // У каждой секции — свой таймер: открыли кликом, через 5 минут сама
-    // свернулась. Повторное открытие продлевает отсчёт, ручное закрытие
-    // снимает таймер. onCollapse возвращает стрелку/высоту журнала на место.
-
-    private final Handler collapseHandler = new Handler(Looper.getMainLooper());
-    private final Map<View, Runnable> collapseTimers = new HashMap<>();
-
-    private void setupSection(TextView header, View content, Runnable onCollapse) {
-        header.setOnClickListener(v -> {
-            boolean open = content.getVisibility() == View.VISIBLE;
-            if (open) {
-                cancelAutoCollapse(content);
-                if (onCollapse != null) onCollapse.run();
-                content.setVisibility(View.GONE);
-            } else {
-                content.setVisibility(View.VISIBLE);
-                scheduleAutoCollapse(content, onCollapse);
-            }
-        });
-    }
-
-    private void scheduleAutoCollapse(View content, Runnable onCollapse) {
-        // Снимаем старый таймер секции, если был, и ставим новый —
-        // повторное открытие продлевает жизнь секции
-        Runnable old = collapseTimers.get(content);
-        if (old != null) collapseHandler.removeCallbacks(old);
-        Runnable r = new Runnable() {
-            @Override public void run() {
-                collapseTimers.remove(content);
-                content.setVisibility(View.GONE);
-                if (onCollapse != null) onCollapse.run();
-            }
-        };
-        collapseTimers.put(content, r);
-        collapseHandler.postDelayed(r, AUTO_COLLAPSE_MS);
-    }
-
-    private void cancelAutoCollapse(View content) {
-        Runnable r = collapseTimers.remove(content);
-        if (r != null) collapseHandler.removeCallbacks(r);
-    }
+    // Таймеры автосхлопывания: ключ — содержимое секции (или "log" для журнала)
+    private final Map<Object, Runnable> collapseTimers = new HashMap<>();
 
     private final SyncEngine.Listener engineListener = new SyncEngine.Listener() {
         @Override public void onStatus(String s) {
@@ -406,10 +368,40 @@ public class MainActivity extends Activity {
         super.onDestroy();
         stopGnssStatus();
         uiTick.removeCallbacks(tickRunner);
-        for (Runnable r : collapseTimers.values()) collapseHandler.removeCallbacks(r);
+        for (Runnable r : collapseTimers.values()) uiTick.removeCallbacks(r);
         collapseTimers.clear();
         uiHook = null;
         if (engine != null) engine.setListener(null);
+    }
+
+    // ================== АВТОСХЛОПЫВАНИЕ СЕКЦИЙ ==================
+
+    /** Клик по заголовку: открыл — таймер на 5 минут, закрыл — таймер снят.
+     *  Повторное открытие продлевает отсчёт: старый таймер снимается. */
+    private void toggleSection(LinearLayout content) {
+        boolean open = content.getVisibility() == View.VISIBLE;
+        content.setVisibility(open ? View.GONE : View.VISIBLE);
+        Runnable old = collapseTimers.remove(content);
+        if (old != null) uiTick.removeCallbacks(old);
+        if (!open) {
+            Runnable r = () -> {
+                content.setVisibility(View.GONE);
+                collapseTimers.remove(content);
+            };
+            collapseTimers.put(content, r);
+            uiTick.postDelayed(r, AUTO_COLLAPSE_MS);
+        }
+    }
+
+    /** Журнал сворачивается правильно: высота возвращается к 240 dp,
+     *  надпись заголовка — к развёрнутому состоянию. */
+    private void collapseLog() {
+        logExpanded = false;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+        lp.height = dp(240);
+        logScroll.setLayoutParams(lp);
+        logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
+        collapseTimers.remove("log");
     }
 
     private void loadLogHistory() {
@@ -690,16 +682,14 @@ public class MainActivity extends Activity {
             });
         }
 
-        // Поле MAC — пустое и неактивное: держит место и размер, ничего не
-        // принимает. Адрес живёт в настройках (last_mac) и подставляется
-        // автоматически при синке.
+        // Строка MAC: пустая и неактивная. Адрес хранится и берётся из настроек
+        // (last_mac), на экране поля нет — ни подсказки, ни текста.
         macInput = new EditText(this);
-        macInput.setHint("MAC-адрес (необязательно, AA:BB:CC:DD:EE:FF)");
         macInput.setSingleLine(true);
         macInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         macInput.setTextColor(text);
-        macInput.setHintTextColor(dim);
         macInput.setBackgroundTintList(ColorStateList.valueOf(dim));
+        macInput.setText("");
         macInput.setEnabled(false);
         macInput.setFocusable(false);
         root.addView(macInput);
@@ -829,7 +819,7 @@ public class MainActivity extends Activity {
         modesButton.setOnClickListener(v -> showModeChooser());
         faceContainer.addView(modesButton);
 
-        setupSection(faceTitle, faceContainer, null);
+        faceTitle.setOnClickListener(v -> toggleSection(faceContainer));
 
         Button testAutoButton = styledButton("Тест автосинка сейчас", btn, text);
         testAutoButton.setOnClickListener(v -> {
@@ -986,7 +976,7 @@ public class MainActivity extends Activity {
         });
         testContainer.addView(testAlarm);
 
-        setupSection(testHeader, testContainer, null);
+        testHeader.setOnClickListener(v -> toggleSection(testContainer));
 
         TextView backupHeader = new TextView(this);
         backupHeader.setText("Бэкап и журнал ▸");
@@ -1032,7 +1022,7 @@ public class MainActivity extends Activity {
         });
         backupContainer.addView(backupNowButton);
 
-        setupSection(backupHeader, backupContainer, null);
+        backupHeader.setOnClickListener(v -> toggleSection(backupContainer));
 
         status = new TextView(this);
         status.setTextSize(18);
@@ -1046,8 +1036,6 @@ public class MainActivity extends Activity {
         // Журнал: тот же шрифт и цвет, что были. По нажатию на заголовок окно
         // разворачивается почти на весь экран — текст поднимается к верхней
         // части экрана, удобно для скриншотов. Ещё нажатие — сворачивает.
-        // Плюс личный пятиминутный таймер: свернётся сам, высота и надпись
-        // вернутся на место.
         logTitle = new TextView(this);
         logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
         logTitle.setTextSize(15);
@@ -1076,27 +1064,25 @@ public class MainActivity extends Activity {
         });
         root.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(240)));
 
-        final Runnable collapseLog = () -> {
-            logExpanded = false;
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
-            lp.height = dp(240);
-            logScroll.setLayoutParams(lp);
-            logTitle.setText("Журнал ▸ (нажмите — развернуть на весь экран)");
-        };
-
         logTitle.setOnClickListener(v -> {
+            logExpanded = !logExpanded;
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+            lp.height = logExpanded
+                    ? (int) (getResources().getDisplayMetrics().heightPixels * 0.82f)
+                    : dp(240);
+            logScroll.setLayoutParams(lp);
+            logTitle.setText(logExpanded
+                    ? "Журнал ▾ (нажмите — свернуть)"
+                    : "Журнал ▸ (нажмите — развернуть на весь экран)");
+            // Свой таймер на 5 минут: сняли старый, если был
+            Runnable old = collapseTimers.remove("log");
+            if (old != null) uiTick.removeCallbacks(old);
             if (logExpanded) {
-                cancelAutoCollapse(logScroll);
-                collapseLog.run();
-            } else {
-                logExpanded = true;
-                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
-                lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
-                logScroll.setLayoutParams(lp);
-                logTitle.setText("Журнал ▾ (нажмите — свернуть)");
-                scheduleAutoCollapse(logScroll, collapseLog);
                 // При развороте сразу показываем свежие записи (низ журнала).
                 logScroll.post(() -> logScroll.scrollTo(0, logScroll.getChildAt(0).getHeight()));
+                Runnable r = this::collapseLog;
+                collapseTimers.put("log", r);
+                uiTick.postDelayed(r, AUTO_COLLAPSE_MS);
             }
         });
 
@@ -1331,6 +1317,8 @@ public class MainActivity extends Activity {
                 .setAdapter(arr, (d, which) -> {
                     BluetoothDevice dev = found.get(keys.get(which));
                     String addr = SyncEngine.safeAddress(dev);
+                    // Поле на экране пустое и неактивное — адрес уходит только
+                    // в настройки, откуда его берёт синк.
                     getPrefs().edit().putString("last_mac", addr).apply();
                     SyncEngine.addSavedMac(this, addr);
                     log("Выбрано и сохранено: " + keys.get(which));
@@ -1340,9 +1328,12 @@ public class MainActivity extends Activity {
     }
 
     private void syncNow() {
-        // Поле MAC неактивно и пустое — берём последний сохранённый адрес.
+        // Поле MAC на экране неактивно: адрес берём из сохранённого last_mac.
         String mac = getPrefs().getString("last_mac", "");
-        if (mac.length() != 17) { fail("Сначала выберите часы кнопкой «Сканировать / выбрать часы»"); return; }
+        if (mac.length() != 17) {
+            fail("Сначала выберите часы кнопкой «Сканировать / выбрать часы»");
+            return;
+        }
         if (modeBlocksSync(mac)) return;
         engine.clearQueue();
         engine.queueMac(mac);
