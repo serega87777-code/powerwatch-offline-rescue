@@ -282,6 +282,25 @@ public class MainActivity extends Activity {
         }
     };
 
+    // ================== РЕВИЗОР (САМОПРОВЕРКА) ==================
+
+    /** Ревизор запускается в фоновом потоке: часть запросов блокирующая,
+     *  из главного потока получили бы ANR. */
+    private void runSelfCheck() {
+        Executors.newSingleThreadExecutor().execute(() -> {
+            final String report = SelfCheck.runChecksText(this);
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle("Ревизор")
+                    .setMessage(report)
+                    .setPositiveButton("Скопировать", (d, w) -> {
+                        copyToClipboard("SelfCheck", report);
+                        setStatus("Отчёт ревизора скопирован");
+                    })
+                    .setNegativeButton("Закрыть", null)
+                    .show());
+        });
+    }
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         installCrashCatcher();
@@ -425,46 +444,51 @@ public class MainActivity extends Activity {
         logView.append(sb.toString());
     }
 
+    /** Кладёт текст в буфер обмена. На Android 13+ просит систему не
+     *  показывать содержимое в превью (та самая белая портянка): флаг
+     *  ставится через reflection, чтобы сборка не зависела от compileSdk. */
+    private void copyToClipboard(String label, String text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) { fail("Буфер обмена недоступен"); return; }
+        ClipData clip = ClipData.newPlainText(label, text);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                android.os.PersistableBundle ex = new android.os.PersistableBundle();
+                ex.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().getClass()
+                        .getMethod("setExtras", android.os.PersistableBundle.class)
+                        .invoke(clip.getDescription(), ex);
+            }
+        } catch (Throwable ignored) {}
+        cm.setPrimaryClip(clip);
+    }
+
+    /** Зелёная строка-подтверждение: появляется после копирования и
+     *  исчезает сама через 5 минут (тот же таймер, что у секций). */
+    private void showCopyNote(String s) {
+        if (copyNote == null) return;
+        copyNote.setTextColor(C[palette()][OK]);
+        copyNote.setText(s);
+        copyNote.setVisibility(View.VISIBLE);
+        Runnable old = collapseTimers.remove("copyNote");
+        if (old != null) uiTick.removeCallbacks(old);
+        Runnable r = () -> {
+            copyNote.setVisibility(View.GONE);
+            collapseTimers.remove("copyNote");
+        };
+        collapseTimers.put("copyNote", r);
+        uiTick.postDelayed(r, AUTO_COLLAPSE_MS);
+    }
+
     private void copyLog() {
         List<String> lines = LogStore.last24h(this);
         if (lines.isEmpty()) { fail("Журнал пуст — копировать нечего"); return; }
         StringBuilder sb = new StringBuilder("Журнал Open PW Sync (последние 24 ч):\n");
         for (String l : lines) sb.append(l).append("\n");
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) { fail("Буфер обмена недоступен"); return; }
-        // Содержимое помечено чувствительным: Android 13+ вместо огромной белой
-        // портянки покажет короткую плашку «Содержимое скрыто».
-        ClipData clip = ClipData.newPlainText("OpenPWSync log", sb.toString());
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                Intent ex = new Intent();
-                ex.putExtra(Intent.EXTRA_IS_SENSITIVE, true);
-                clip.getDescription().setExtras(ex.getExtras());
-            } catch (Throwable ignored) {}
-        }
-        cm.setPrimaryClip(clip);
-        showCopyNote(lines.size());
+        copyToClipboard("OpenPWSync log", sb.toString());
         setStatus("Журнал скопирован (" + lines.size() + " записей)");
         log("Журнал скопирован в буфер обмена (" + lines.size() + " записей)");
-    }
-
-    /** Зелёная строка о скопированном журнале: появилась — и через 5 минут
-     *  сама ушла, тем же таймером, что сворачивает секции. */
-    private void showCopyNote(int count) {
-        runOnUiThread(() -> {
-            if (copyNote == null) return;
-            copyNote.setTextColor(C[palette()][OK]);
-            copyNote.setText("Журнал скопирован: " + count + " записей — в буфере обмена. Строка исчезнет через 5 минут");
-            copyNote.setVisibility(View.VISIBLE);
-            Runnable old = collapseTimers.remove("copyNote");
-            if (old != null) uiTick.removeCallbacks(old);
-            Runnable hide = () -> {
-                copyNote.setVisibility(View.GONE);
-                collapseTimers.remove("copyNote");
-            };
-            collapseTimers.put("copyNote", hide);
-            uiTick.postDelayed(hide, AUTO_COLLAPSE_MS);
-        });
+        showCopyNote("Журнал скопирован: " + lines.size() + " записей — в буфере обмена. Строка исчезнет через 5 минут");
     }
 
     private int palette() {
@@ -866,18 +890,16 @@ public class MainActivity extends Activity {
         });
         root.addView(testAutoButton);
 
-        // Ревизор: read-only самопроверка состояния среды (BT, разрешения,
-        // батарея, будильники, уведомления, фоновые задачи, сохранённые часы).
+        // Ревизор: read-only проверка состояния системы. Отчёт — в диалоге,
+        // оттуда же копируется в буфер (без портянки, см. copyToClipboard).
         Button selfCheckButton = styledButton("Ревизор (самопроверка)", btn, text);
-        selfCheckButton.setOnClickListener(v -> {
-            tint(selfCheckButton, 0xFFD29922);
-            runSelfCheck();
-        });
+        selfCheckButton.setOnClickListener(v -> runSelfCheck());
         root.addView(selfCheckButton);
 
-        // Зелёная строка о скопированном журнале: живёт 5 минут и исчезает сама.
+        // Зелёная строка-подтверждение копирования: скрыта до первого нажатия.
         copyNote = new TextView(this);
         copyNote.setTextSize(14);
+        copyNote.setTextColor(C[p][OK]);
         copyNote.setVisibility(View.GONE);
         root.addView(copyNote);
 
@@ -1339,45 +1361,6 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             fail("Ошибка чтения бэкапа: " + e.getMessage());
         }
-    }
-
-    // ================== РЕВИЗОР ==================
-
-    /** Запуск read-only самопроверки в фоновом потоке: запросы к WorkManager
-     *  блокирующие, из главного потока дали бы ANR. */
-    private void runSelfCheck() {
-        Executors.newSingleThreadExecutor().execute(() -> {
-            final String report;
-            try {
-                report = SelfCheck.runChecksText(this);
-            } catch (Throwable t) {
-                runOnUiThread(() -> fail("Ревизор не смог собраться: " + t));
-                return;
-            }
-            runOnUiThread(() -> {
-                AlertDialog d = new AlertDialog.Builder(this)
-                        .setTitle("Ревизор")
-                        .setMessage(report)
-                        .setPositiveButton("Скопировать", (dd, w) -> {
-                            ClipboardManager cm =
-                                    (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                            if (cm != null) {
-                                ClipData clip = ClipData.newPlainText("SelfCheck", report);
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    try {
-                                        Intent ex = new Intent();
-                                        ex.putExtra(Intent.EXTRA_IS_SENSITIVE, true);
-                                        clip.getDescription().setExtras(ex.getExtras());
-                                    } catch (Throwable ignored) {}
-                                }
-                                cm.setPrimaryClip(clip);
-                            }
-                        })
-                        .setNegativeButton("Закрыть", null)
-                        .create();
-                d.show();
-            });
-        });
     }
 
     private SharedPreferences getPrefs() { return getSharedPreferences("settings", MODE_PRIVATE); }
