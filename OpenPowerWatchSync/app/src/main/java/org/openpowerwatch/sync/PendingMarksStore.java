@@ -1,9 +1,15 @@
 package org.openpowerwatch.sync;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
@@ -19,51 +25,64 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-/** Очередь пропущенных вибро-отметок (ФИЧА 2: досылка), редакция сборки №454.
+/**
+ * Очередь пропущенных вибро-отметок (ФИЧА 2: досылка). Сборка №454.
  *
- *  Как устроено:
- *  - Каждая отметка ставится в очередь в момент ПЛАНИРОВАНИЯ (add).
- *  - Если отметка отыграла штатным путём при ВКЛЮЧЁННОМ Bluetooth — markPlayed
- *    гасит её (PLAYED), досылка не дублирует.
- *  - Если Bluetooth был ВЫКЛЮЧЕН, телефонная вибрация считается только
- *    уведомлением, не отыгрышем: отметка остаётся в очереди и попадает
- *    на «лесенку досылки» — попытки на 1-й, 3-й, 6-й и 9-й минутах
- *    от события (LADDER_SEC). Тик лесенки раз в 60 секунд, воркер
- *    LadderWorker перезапускает сам себя, пока есть живые слоты.
- *  - Все четыре попытки мимо (или лесенка не доигралась, а последний слот
- *    прошёл больше минуты назад) — отметка сгорает (BURNED): «не вышло —
- *    до следующего синка точно получится». Хвостов очередь не копит.
- *  - При удачной попытке журнал пишет «ДОСЫЛКА ... опоздание N мин,
- *    попытка K» — дельта опоздания пишется в каждой строке (Шаг 2).
+ * РЕШЕНИЕ РАЗВИЛКИ 01.01 (постановка пользователя, трактовка 1):
+ *  - Телефонная вибрация — это УВЕДОМЛЕНИЕ, а не отыгрыш. Если Bluetooth
+ *    выключен, отметка НЕ снимается с очереди (markPlayed оставляет PENDING).
+ *  - Лесенка досылки: попытки достучаться до часов на 1-й, 3-й, 6-й и 9-й
+ *    минуте от момента события (LADDER_SEC = 60/180/360/540, все сдвиги
+ *    считаются от plannedAt, не от предыдущей попытки).
+ *  - Bluetooth включился в любой момент лесенки — на ближайшем слоте отметка
+ *    досылается (журнал пишет «ДОСЫЛКА ... опоздание N с, попытка K»),
+ *    остальные слоты отменяются.
+ *  - Все четыре попытки мимо — отметка сгорает (BURNED) и ждёт следующего
+ *    синка. Очередь не копит хвостов.
+ *  - Напоминание: пока отметка ждёт Bluetooth, приложение показывает
+ *    уведомление «Отметка ждёт Bluetooth» с временем следующей попытки —
+ *    чтобы не пропустить 9-минутное окно.
+ *
+ *  Тикер лесенки: вложенный LadderWorker (WorkManager, тик раз в минуту,
+ *  цепочка сама себя перезапускает, переживает смерть процесса).
  *
  *  ВАЖНО: sendAlarmVibe не подтверждает доставку (нет колбэка, свои ретраи
- *  внутри, результат виден только в журнале). Одна попытка = один
- *  sendAlarmVibe, запись помечается SENT сразу после вызова. Осознанное
- *  упрощение, а не oversight.
+ *  внутри, результат виден только в журнале). Запись помечается SENT сразу
+ *  после вызова — осознанное упрощение.
  *
- *  Хранилище: JSONArray в SharedPreferences("settings"), ключ pending_marks. */
+ *  Хранилище: JSONArray в SharedPreferences("settings"), ключ pending_marks.
+ */
 public final class PendingMarksStore {
     private PendingMarksStore() {}
 
     private static final String KEY_QUEUE = "pending_marks";
-    private static final String WORK_TICK = "pending_ladder_tick";
 
-    /** Лесенка досылки: попытки на 1-й, 3-й, 6-й и 9-й минутах от события. */
-    public static final int[] LADDER_SEC = {60, 180, 360, 540};
+    /** Лесенка досылки: секунды от момента события (трактовка 1, решение 01.01). */
+    public static final long[] LADDER_SEC = {60L, 180L, 360L, 540L};
 
-    /** Минута допуска после последнего слота: не успела — отметка сгорает. */
-    public static final long BURN_AFTER_MS = 60L * 1000;
+    /** Допуск на последний слот: минутный тик может прийти чуть позже 9-й минуты. */
+    private static final long LAST_SLOT_TOL_MS = 60L * 1000;
 
     /** Сколько хранить записи любых состояний. */
     public static final long KEEP_MS = 24L * 60 * 60 * 1000;      // сутки
 
-    /** Старые константы оставлены, чтобы не ломать компиляцию внешних вызовов. */
-    @Deprecated public static final long GRACE_MS = 10L * 60 * 1000;
-    @Deprecated public static final long MAX_LATE_MS = 2L * 60 * 60 * 1000;
-
     /** Виды отметок. */
     public static final String KIND_SUN = "sun";
     public static final String KIND_WEATHER = "weather";
+
+    /** @Deprecated Старый лимит досылки (2 часа). Оставлен для совместимости:
+     *  служит страховкой expireOld, если лесенка не доигралась. */
+    @Deprecated
+    public static final long MAX_LATE_MS = 2L * 60 * 60 * 1000;   // 2 часа
+
+    /** @Deprecated Старое льготное окно. Больше не используется. */
+    @Deprecated
+    public static final long GRACE_MS = 10L * 60 * 1000;          // 10 минут
+
+    private static final String LADDER_WORK = "pending_ladder";
+    private static final String TAG_LADDER = "mark_ladder";
+    private static final String NOTIF_CHANNEL = "ladder_reminder";
+    private static final int NOTIF_ID = 4747;
 
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -85,11 +104,9 @@ public final class PendingMarksStore {
         }
     }
 
-    /** Bluetooth включён? Ошибка чтения считается «выключен» — безопаснее. */
     private static boolean btEnabled(Context ctx) {
         try {
-            BluetoothManager bm =
-                    (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
             BluetoothAdapter a = (bm == null) ? null : bm.getAdapter();
             return a != null && a.isEnabled();
         } catch (Throwable t) {
@@ -97,21 +114,17 @@ public final class PendingMarksStore {
         }
     }
 
-    /** Сколько слотов лесенки уже прошло с момента события. */
-    private static int slotsElapsed(long sinceMs) {
-        int n = 0;
-        for (int s : LADDER_SEC) {
-            if (sinceMs >= s * 1000L) n++;
-        }
-        return n;
-    }
-
-    /** Следующий незакрытый слот (мс от события) или -1, если слоты кончились. */
-    private static long nextSlotMs(long sinceMs) {
-        for (int s : LADDER_SEC) {
-            if (sinceMs < s * 1000L) return s * 1000L;
-        }
-        return -1;
+    // =====================================================================
+    // ЗАПУСК ТИКЕРА ЛЕСЕНКИ
+    // =====================================================================
+    private static void startLadder(Context ctx) {
+        try {
+            OneTimeWorkRequest w = new OneTimeWorkRequest.Builder(LadderWorker.class)
+                    .addTag(TAG_LADDER)
+                    .build();
+            WorkManager.getInstance(ctx).enqueueUniqueWork(LADDER_WORK,
+                    ExistingWorkPolicy.REPLACE, w);
+        } catch (Throwable ignored) {}
     }
 
     // =====================================================================
@@ -156,7 +169,7 @@ public final class PendingMarksStore {
             LogStore.add(ctx, "Очередь: + " + kind + " для " + mac
                     + " на " + fmt.format(new Date(plannedAt))
                     + " (всего " + arr.length() + ")");
-            scheduleLadder(ctx);
+            startLadder(ctx);
         } catch (Exception e) {
             LogStore.add(ctx, "Очередь: ошибка добавления: " + e.getClass().getSimpleName());
         }
@@ -164,16 +177,16 @@ public final class PendingMarksStore {
 
     // =====================================================================
     // ОТМЕТКА О ТОМ, ЧТО ВИБРАЦИЯ ОЫГРАЛА ШТАТНО
-    // Bluetooth включён — отметка ушла на часы штатно, гасим запись (PLAYED).
-    // Bluetooth выключен — телефонная вибрация это УВЕДОМЛЕНИЕ, а не отыгрыш:
-    // отметка остаётся в очереди и встанет на лесенку досылки.
+    // Если Bluetooth включён — как раньше: отметка уходит в PLAYED, досылка
+    // не дублирует. Если Bluetooth выключен — телефонная вибрация считается
+    // только УВЕДОМЛЕНИЕМ: отметка остаётся в очереди и стартует лесенка.
     // =====================================================================
     public static void markPlayed(Context ctx, String mac, String kind) {
         if (mac == null || mac.trim().length() != 17) return;
         mac = mac.trim().toUpperCase(Locale.US);
         long now = System.currentTimeMillis();
-        boolean played = false;
-        boolean notifiedOnly = false;
+        boolean changed = false;
+        boolean phoneOnly = false;
         try {
             JSONArray arr = read(ctx);
             for (int i = 0; i < arr.length(); i++) {
@@ -189,22 +202,21 @@ public final class PendingMarksStore {
                         o.put("state", "PLAYED");
                         o.put("playedAt", now);
                         arr.put(i, o);
-                        played = true;
+                        changed = true;
                     } else {
-                        notifiedOnly = true;
+                        phoneOnly = true; // отметка остаётся — ждёт лесенку
                     }
                 }
             }
-            if (played) {
+            if (changed) {
                 write(ctx, arr);
                 LogStore.add(ctx, "Очередь: отметка " + (kind == null ? "" : kind)
                         + " для " + mac + " отыграла штатно — досылка отменена");
-            } else if (notifiedOnly) {
-                write(ctx, arr); // состояние могло обновиться (attempts), сохраняем
+            } else if (phoneOnly) {
                 LogStore.add(ctx, "Очередь: телефон отыграл " + (kind == null ? "" : kind)
-                        + " для " + mac + ", но Bluetooth выключен — для часов это "
-                        + "уведомление, не отыгрыш. Отметка ждёт лесенку досылки");
-                scheduleLadder(ctx);
+                        + " для " + mac + ", но Bluetooth выключен — для часов это уведомление,"
+                        + " не отыгрыш. Отметка ждёт лесенку (1/3/6/9 мин)");
+                startLadder(ctx);
             }
         } catch (Exception e) {
             LogStore.add(ctx, "Очередь: ошибка markPlayed: " + e.getClass().getSimpleName());
@@ -212,159 +224,260 @@ public final class PendingMarksStore {
     }
 
     // =====================================================================
-    // ТОЧКА ВХОДА ДЛЯ ВОРКЕРА (сигнатуры не менялись — AutoSyncWorker трогать
-    // не нужно). Сжигает просроченных, делает одну попытку лесенки,
-    // перевзводит тик на следующую минуту.
+    // ДОСЫЛКА ПРОПУЩЕННОГО (точка входа для AutoSyncWorker)
+    // Сигнатуры и поведение совместимы со старой версией: если Bluetooth
+    // включён и слот лесенки уже наступил — досылаем самую старую отметку.
+    // Если выключен — показываем, что отметка живёт в лесенке, и запускаем
+    // тикер. Один sendAlarmVibe за вызов.
     // =====================================================================
     public static void dispatchDue(Context ctx) {
         try {
-            dispatchLadder(ctx);
-            scheduleLadder(ctx);
-        } catch (Exception e) {
-            LogStore.add(ctx, "Очередь: ошибка досылки: " + e.getClass().getSimpleName());
-        }
-    }
-
-    /** Один тик лесенки. Возвращает true, если в очереди остались живые отметки. */
-    private static boolean dispatchLadder(Context ctx) {
-        long now = System.currentTimeMillis();
-        try {
+            expireOld(ctx);
+            long now = System.currentTimeMillis();
             JSONArray arr = read(ctx);
 
-            // --- Сгорание: последний слот прошёл больше минуты назад ---
-            boolean changed = false;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                if (!"PENDING".equals(o.optString("state"))) continue;
-                long p = o.optLong("plannedAt", 0);
-                if (now - p > LADDER_SEC[LADDER_SEC.length - 1] * 1000L + BURN_AFTER_MS) {
-                    o.put("state", "BURNED");
-                    o.put("burnedAt", now);
-                    arr.put(i, o);
-                    changed = true;
-                    LogStore.add(ctx, "Очередь: отметка " + o.optString("kind")
-                            + " для " + o.optString("mac") + " — все "
-                            + LADDER_SEC.length + " попыток мимо, Bluetooth так и не "
-                            + "включился (сыграно попыток: " + o.optInt("attempts", 0)
-                            + "). Отметка до следующего синка");
-                }
-            }
-            if (changed) write(ctx, arr);
-
-            // --- Одна попытка: самая старая отметка, у которой подошёл слот ---
             int target = -1;
             long bestPlanned = Long.MAX_VALUE;
-            int targetSlots = 0;
             int pendingCount = 0;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
                 if (!"PENDING".equals(o.optString("state"))) continue;
                 pendingCount++;
                 long p = o.optLong("plannedAt", 0);
-                int slots = slotsElapsed(now - p);
-                if (slots > o.optInt("attempts", 0) && slots <= LADDER_SEC.length
-                        && p < bestPlanned) {
+                boolean slotReached = false;
+                for (long s : LADDER_SEC) {
+                    if (now - p >= s * 1000L) { slotReached = true; break; }
+                }
+                if (slotReached && p < bestPlanned) {
                     bestPlanned = p;
-                    targetSlots = slots;
                     target = i;
                 }
             }
+            if (pendingCount == 0) return;
+            if (target < 0) { startLadder(ctx); return; } // лесенка ещё не начиналась
+            if (!btEnabled(ctx)) {
+                LogStore.add(ctx, "Очередь: Bluetooth выключен — отметка в лесенке (попытки на 1/3/6/9 минуте)");
+                startLadder(ctx);
+                return;
+            }
+            JSONObject o = arr.getJSONObject(target);
+            if (dispatchOne(ctx, o, o.optInt("attempts", 0) + 1, now)) {
+                arr.put(target, o);
+                write(ctx, arr);
+                cancelReminder(ctx);
+            } else {
+                startLadder(ctx);
+            }
+        } catch (Exception e) {
+            LogStore.add(ctx, "Очередь: ошибка досылки: " + e.getClass().getSimpleName());
+        }
+    }
 
-            boolean alive = pendingCount > 0;
+    /** Одна попытка досылки: busy-проверка, журнал, отметка SENT, sendAlarmVibe.
+     *  Возвращает true, если досылка состоялась. */
+    private static boolean dispatchOne(Context ctx, JSONObject o, int attempts, long now) throws Exception {
+        SyncEngine engine = SyncEngine.get(ctx);
+        if (engine.isBusy()) {
+            LogStore.add(ctx, "Очередь: синк идёт — досылка отложена до следующего тика");
+            return false;
+        }
+        String mac = o.optString("mac");
+        String kind = o.optString("kind");
+        long plannedAt = o.optLong("plannedAt", 0);
+        long lateSec = Math.max(0L, (now - plannedAt) / 1000L);
+        LogStore.add(ctx, "Очередь: ДОСЫЛКА «" + kind + "» для " + mac
+                + " — опоздание " + lateSec + " с, попытка " + attempts);
+        o.put("state", "SENT");
+        o.put("attempts", attempts);
+        o.put("sentAt", now);
+        engine.sendAlarmVibe(mac);
+        return true;
+    }
 
-            if (target >= 0) {
-                JSONObject o = arr.getJSONObject(target);
-                String mac = o.optString("mac");
-                String kind = o.optString("kind");
-                long lateSec = (now - bestPlanned) / 1000L;
+    // =====================================================================
+    // ТИК ЛЕСЕНКИ
+    // Раз в минуту: проверяем, какие слоты наступили; Bluetooth включён —
+    // досылаем; выключен — сжигаем слот и пишем в журнал, когда следующая.
+    // Возвращает true, если тикер нужно продолжить.
+    // =====================================================================
+    private static boolean ladderTick(Context ctx) {
+        try {
+            expireOld(ctx);
+            long now = System.currentTimeMillis();
+            JSONArray arr = read(ctx);
+            SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
+            boolean changed = false;
+            boolean dispatched = false;
+            int inWindow = 0;      // отметок ещё живых в лесенке
+            long nextSlotAt = 0;   // время следующей ближайшей попытки
+            int nextSlotNo = 0;    // её номер
+            int waitingCount = 0;
 
-                SyncEngine engine = SyncEngine.get(ctx);
-                if (engine != null && engine.isBusy()) {
-                    LogStore.add(ctx, "Очередь: синк идёт — попытка отложена до следующего тика");
-                } else if (btEnabled(ctx)) {
-                    int attempts = o.optInt("attempts", 0) + 1;
-                    LogStore.add(ctx, "Очередь: ДОСЫЛКА «" + kind + "» для " + mac
-                            + " — опоздание " + lateSec + " с, попытка " + attempts);
-                    o.put("state", "SENT");
-                    o.put("attempts", attempts);
-                    o.put("sentAt", now);
-                    arr.put(target, o);
-                    write(ctx, arr);
-                    engine.sendAlarmVibe(mac);
-                } else {
-                    int attempts = targetSlots;
-                    o.put("attempts", attempts);
-                    write(ctx, arr);
-                    SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (!"PENDING".equals(o.optString("state"))) continue;
+                long p = o.optLong("plannedAt", 0);
+                long elapsed = now - p;
+                int reached = 0;
+                for (long s : LADDER_SEC) {
+                    if (elapsed >= s * 1000L) reached++;
+                }
+                int attempts = o.optInt("attempts", 0);
+
+                if (reached <= attempts) {
+                    // новых слотов нет: либо ещё до первой попытки, либо все посчитаны
                     if (attempts < LADDER_SEC.length) {
-                        long nextAt = bestPlanned + LADDER_SEC[attempts] * 1000L;
-                        LogStore.add(ctx, "Очередь: попытка " + attempts + " мимо для "
-                                + kind + " (" + mac + ") — Bluetooth выключен, следующая в "
-                                + fmt.format(new Date(nextAt)));
+                        inWindow++;
+                        waitingCount++;
+                        if (nextSlotAt == 0) {
+                            nextSlotNo = attempts + 1;
+                            nextSlotAt = p + LADDER_SEC[attempts] * 1000L;
+                        }
+                    }
+                    continue;
+                }
+
+                for (int k = attempts; k < reached; k++) {
+                    if (dispatched) break;
+                    int n = k + 1;
+                    if (btEnabled(ctx)) {
+                        if (dispatchOne(ctx, o, n, now)) {
+                            arr.put(i, o);
+                            changed = true;
+                            dispatched = true;
+                            cancelReminder(ctx);
+                        }
+                        // включён, но синк идёт — слот не сжигаем, ждём тик
+                        break;
                     } else {
-                        // четвёртый слот потрачен впустую: ждём минуты допуска,
-                        // на следующем тике отметка сгорит
-                        LogStore.add(ctx, "Очередь: попытка " + attempts + " мимо для "
-                                + kind + " (" + mac + ") — Bluetooth выключен. "
-                                + "Лесенка кончилась: отметка снимется с очереди");
+                        o.put("attempts", n);
+                        String tail = (n < LADDER_SEC.length)
+                                ? ", следующая в " + fmt.format(new Date(p + LADDER_SEC[n] * 1000L))
+                                : ", попыток больше нет";
+                        LogStore.add(ctx, "Лесенка: попытка " + n + "/" + LADDER_SEC.length
+                                + " — Bluetooth выключен" + tail);
+                        changed = true;
+                    }
+                }
+
+                if (dispatched) continue;
+                int a2 = o.optInt("attempts", 0);
+                if (a2 >= LADDER_SEC.length) {
+                    // четыре попытки мимо — сгорание (страховка и основной путь)
+                    o.put("state", "BURNED");
+                    o.put("burnedAt", now);
+                    LogStore.add(ctx, "Лесенка: все " + LADDER_SEC.length
+                            + " попытки мимо, Bluetooth так и не включился — отметка до следующего синка");
+                    changed = true;
+                } else {
+                    inWindow++;
+                    waitingCount++;
+                    if (nextSlotAt == 0) {
+                        nextSlotNo = a2 + 1;
+                        nextSlotAt = p + LADDER_SEC[a2] * 1000L;
                     }
                 }
             }
-            return alive;
+            if (changed) write(ctx, arr);
+            if (inWindow > 0) {
+                String text;
+                if (nextSlotAt > now) {
+                    text = "Ожидает отметок: " + waitingCount + ". Включите Bluetooth — попытка "
+                            + nextSlotNo + "/" + LADDER_SEC.length + " в "
+                            + fmt.format(new Date(nextSlotAt));
+                } else {
+                    text = "Ожидает отметок: " + waitingCount + ". Включите Bluetooth — отметка ждёт";
+                }
+                postReminder(ctx, text);
+            }
+            return inWindow > 0;
         } catch (Exception e) {
-            LogStore.add(ctx, "Очередь: ошибка тика: " + e.getClass().getSimpleName());
+            LogStore.add(ctx, "Очередь: ошибка тика лесенки: " + e.getClass().getSimpleName());
             return false;
         }
     }
 
     // =====================================================================
-    // ПЕРЕЗАПУСК ТИКА ЛЕСЕНКИ
-    // Внешний вызов (add/markPlayed/dispatchDue): KEEP — если тик уже стоит
-    // в очереди, не дублируем. Сам воркер перевзводит себя через REPLACE.
+    // НАПОМИНАНИЕ: УВЕДОМЛЕНИЕ, ПОКА ОТМЕТКА ЖДЁТ BLUETOOTH
     // =====================================================================
-    public static void scheduleLadder(Context ctx) {
+    private static void postReminder(Context ctx, String text) {
         try {
-            if (!hasPending(ctx)) return;
-            WorkManager.getInstance(ctx).enqueueUniqueWork(WORK_TICK,
-                    ExistingWorkPolicy.KEEP,
-                    new OneTimeWorkRequest.Builder(LadderWorker.class)
-                            .setInitialDelay(60, TimeUnit.SECONDS)
-                            .build());
-        } catch (Throwable t) {
-            LogStore.add(ctx, "Очередь: тик не взведён: " + t.getClass().getSimpleName());
-        }
+            if (Build.VERSION.SDK_INT >= 33) {
+                if (ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    return; // права нет — напоминание не мешаем, журнал остаётся
+                }
+            }
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(NOTIF_CHANNEL,
+                        "Отметки ждут Bluetooth", NotificationManager.IMPORTANCE_DEFAULT);
+                nm.createNotificationChannel(ch);
+            }
+            Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                    ? new Notification.Builder(ctx, NOTIF_CHANNEL)
+                    : new Notification.Builder(ctx);
+            int icon = (int) ctx.getApplicationInfo().icon;
+            Intent it = new Intent();
+            it.setClassName(ctx, "org.openpowerwatch.sync.MainActivity");
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            b.setSmallIcon(icon)
+             .setContentTitle("Отметка ждёт Bluetooth")
+             .setContentText(text)
+             .setStyle(new Notification.BigTextStyle().bigText(text))
+             .setContentIntent(PendingIntent.getActivity(ctx, 0, it,
+                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+             .setAutoCancel(true)
+             .setOnlyAlertOnce(true);
+            nm.notify(NOTIF_ID, b.build());
+        } catch (Throwable ignored) {}
     }
 
-    private static boolean hasPending(Context ctx) {
+    private static void cancelReminder(Context ctx) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(NOTIF_ID);
+        } catch (Throwable ignored) {}
+    }
+
+    // =====================================================================
+    // ГАШЕНИЕ ПРОСРОЧЕННЫХ И УБОРКА СТАРИКОВ
+    // Вызывается из ladderTick и dispatchDue. Страховка: если лесенка не
+    // доигралась (смерть процесса и т. п.), отметка старше 2 часов гасится.
+    // =====================================================================
+    public static void expireOld(Context ctx) {
+        long now = System.currentTimeMillis();
+        boolean changed = false;
+        SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
         try {
             JSONArray arr = read(ctx);
+            JSONArray out = new JSONArray();
             for (int i = 0; i < arr.length(); i++) {
-                if ("PENDING".equals(arr.getJSONObject(i).optString("state"))) return true;
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
+                JSONObject o = arr.getJSONObject(i);
+                String state = o.optString("state", "PENDING");
+                long plannedAt = o.optLong("plannedAt", 0);
+                long addedAt = o.optLong("addedAt", now);
 
-    /** Тик лесенки: раз в минуту, перезапускает сам себя, пока есть живые отметки. */
-    public static class LadderWorker extends Worker {
-        public LadderWorker(Context c, WorkerParameters p) { super(c, p); }
-
-        @Override public Result doWork() {
-            Context ctx = getApplicationContext();
-            try {
-                boolean more = dispatchLadder(ctx);
-                if (more) {
-                    WorkManager.getInstance(ctx).enqueueUniqueWork(WORK_TICK,
-                            ExistingWorkPolicy.REPLACE,
-                            new OneTimeWorkRequest.Builder(LadderWorker.class)
-                                    .setInitialDelay(60, TimeUnit.SECONDS)
-                                    .build());
+                if (now - addedAt > KEEP_MS) {
+                    changed = true; // запись старше суток — просто удаляем
+                    continue;
                 }
-            } catch (Throwable t) {
-                LogStore.add(ctx, "Очередь: тик лесенки упал: "
-                        + t.getClass().getSimpleName());
+                if ("PENDING".equals(state) && plannedAt < now - MAX_LATE_MS) {
+                    o.put("state", "EXPIRED");
+                    o.put("expiredAt", now);
+                    LogStore.add(ctx, "Очередь: отметка " + o.optString("kind")
+                            + " для " + o.optString("mac") + " на "
+                            + fmt.format(new Date(plannedAt))
+                            + " истекла — досылка отменена (опоздание больше "
+                            + (MAX_LATE_MS / 60000L) + " мин)");
+                    changed = true;
+                }
+                out.put(o);
             }
-            return Result.success();
+            if (changed) write(ctx, out);
+        } catch (Exception e) {
+            LogStore.add(ctx, "Очередь: ошибка expireOld: " + e.getClass().getSimpleName());
         }
     }
 
@@ -392,13 +505,13 @@ public final class PendingMarksStore {
                 }
                 else if ("SENT".equals(state)) sent++;
                 else if ("PLAYED".equals(state)) played++;
-                else if ("EXPIRED".equals(state)) expired++;
                 else if ("BURNED".equals(state)) burned++;
+                else if ("EXPIRED".equals(state)) expired++;
             }
             if (arr.length() == 0) return "Очередь досылок пуста";
             return "Очередь досылок: ждут " + pending
                     + (next != null ? " (ближайшая: " + next + ")" : "")
-                    + ", отправлено " + sent + ", отыграло " + played
+                    + ", дослано " + sent + ", отыграло " + played
                     + ", сгорело " + burned + ", истекло " + expired;
         } catch (Exception e) {
             return "Очередь досылок: ошибка чтения";
@@ -409,7 +522,39 @@ public final class PendingMarksStore {
     public static void clearAll(Context ctx) {
         try {
             sp(ctx).edit().remove(KEY_QUEUE).apply();
+            cancelReminder(ctx);
             LogStore.add(ctx, "Очередь: очищена полностью");
         } catch (Exception ignored) {}
+    }
+
+    // =====================================================================
+    // МИНУТНЫЙ ТИКЕР ЛЕСЕНКИ
+    // Живёт в WorkManager: переживает смерть процесса, манифест трогать
+    // не нужно. Каждый тик либо досылает, либо сжигает слот и ставит
+    // следующий тик через минуту — пока в окне есть живые отметки.
+    // =====================================================================
+    public static class LadderWorker extends Worker {
+        public LadderWorker(Context c, WorkerParameters p) {
+            super(c, p);
+        }
+
+        @Override
+        public Result doWork() {
+            Context c = getApplicationContext();
+            boolean again = ladderTick(c);
+            if (again) {
+                try {
+                    OneTimeWorkRequest w = new OneTimeWorkRequest.Builder(LadderWorker.class)
+                            .addTag(TAG_LADDER)
+                            .setInitialDelay(60L, TimeUnit.SECONDS)
+                            .build();
+                    WorkManager.getInstance(c).enqueueUniqueWork(LADDER_WORK,
+                            ExistingWorkPolicy.REPLACE, w);
+                } catch (Throwable ignored) {}
+            } else {
+                cancelReminder(c);
+            }
+            return Result.success();
+        }
     }
 }
