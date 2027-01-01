@@ -432,8 +432,7 @@ public class MainActivity extends Activity {
         copyToClipboard("OpenPWSync log", sb.toString());
         setStatus("Журнал скопирован (" + lines.size() + " записей)");
         log("Журнал скопирован в буфер обмена (" + lines.size() + " записей)");
-        showCopyNote("Журнал скопирован: " + lines.size()
-                + " записей — в буфере обмена. Строка исчезнет через 5 минут");
+        showCopyNote("Журнал скопирован (" + lines.size() + " записей)");
     }
 
     /** Тихое копирование: системное превью на Android 13+ скрывается флагом
@@ -486,8 +485,7 @@ public class MainActivity extends Activity {
             for (String l : lines) sb.append(l).append("\n");
             final String payload = sb.toString();
             copyToClipboard("OpenPWSync selfcheck", payload);
-            showCopyNote("Отчёт ревизора + журнал (" + lines.size()
-                    + " записей) — в буфере обмена. Строка исчезнет через 5 минут");
+            showCopyNote("Отчёт ревизора + буфер (" + lines.size() + " записей)");
             log("Ревизор: отчёт и журнал скопированы в буфер обмена");
         });
     }
@@ -899,6 +897,7 @@ public class MainActivity extends Activity {
         // появляется при копировании и исчезает сама через 5 минут.
         copyNote = new TextView(this);
         copyNote.setTextSize(14);
+        copyNote.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         copyNote.setVisibility(View.GONE);
         root.addView(copyNote);
 
