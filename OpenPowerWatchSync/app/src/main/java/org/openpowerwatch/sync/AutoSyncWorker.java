@@ -62,6 +62,11 @@ public class AutoSyncWorker extends Worker {
     // синк ставится на 45 с позже, чтобы не открыть второе соединение к тем же часам.
     private static final long SYNC_AFTER_MARK_DELAY_SEC = 45L;
 
+    // Окно, внутри которого второй запуск считается дублем первого.
+    // Полный прогон на двух часах укладывается в ~2 мин, ретрай по Timeout
+    // добавляет ещё 7 с и второй прогон — всё внутри окна с запасом.
+    private static final long SYNC_RUNNING_GRACE_MS = 5 * 60_000L;
+
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
     private static final String CH_LIVE = "sun_live_update";
@@ -140,6 +145,27 @@ public class AutoSyncWorker extends Worker {
                 scheduleNextSunSync(app);
                 return Result.success();
             }
+        }
+
+        // === ЗАЩИТА ОТ ДВОЙНОГО ЗАПУСКА ===
+        // В журнале наблюдались параллельные прогоны (дубли строк «Старт»,
+        // «Автосинк включён» и фантомная «ошибка» при SYNC OK у обоих часов):
+        // два воркера стартуют вместе, движок занят одним, второй отбирает у него
+        // слушатель и пишет свой холостой итог как ошибку.
+        // Если синк уже идёт и моложе SYNC_RUNNING_GRACE_MS — дубль тихо выходит.
+        android.content.SharedPreferences spRun =
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (spRun.getBoolean("sync_running", false)) {
+            long started = spRun.getLong("sync_start_time", 0);
+            long age = System.currentTimeMillis() - started;
+            if (age < SYNC_RUNNING_GRACE_MS) {
+                LogStore.add(app, "Автосинк (" + kind + "): дубль запуска пропущен — синк уже идёт");
+                return Result.success();
+            }
+            // Флаг висит дольше окна — прошлый воркер, похоже, убит системой до finally.
+            // Снимаем принудительно и продолжаем: без этого синк навсегда остался бы «занят».
+            LogStore.add(app, "Автосинк: флаг sync_running висел " + (age / 60_000L)
+                    + " мин — снят принудительно");
         }
 
         setFlag(app, "sync_running", true);
