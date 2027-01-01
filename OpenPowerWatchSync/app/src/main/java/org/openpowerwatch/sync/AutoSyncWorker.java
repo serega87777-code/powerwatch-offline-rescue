@@ -105,6 +105,9 @@ public class AutoSyncWorker extends Worker {
             // Погодная вибро-отметка: прогноз обновился — переносим будильник,
             // если обещанное время дождя/снега сдвинулось или отменилось.
             scheduleNextWeatherAlarm(app);
+            // ФИЧА 2: тик сводки — главный носитель досылки пропущенных отметок.
+            // Движок свободен, Bluetooth при необходимости поднимет сам sendAlarmVibe.
+            PendingMarksStore.dispatchDue(app);
             return Result.success();
         }
 
@@ -189,6 +192,10 @@ public class AutoSyncWorker extends Worker {
 
         // Обновляем живую сводку «Солнце» (капсула/уведомление) свежими временами.
         publishSunLive(app);
+
+        // ФИЧА 2: досылка пропущенных отметок — после синка, когда движок свободен.
+        // Если будильник сработал штатно, strongMark уже погасил записи и здесь пусто.
+        PendingMarksStore.dispatchDue(app);
 
         // Автобэкап: не чаще раза в сутки, после завершения прогона.
         // Если папка бэкапа недоступна — Backup сам молча сохранит на телефон
@@ -488,8 +495,10 @@ public class AutoSyncWorker extends Worker {
      *  десять мощных толчков, слот очищается сам после срабатывания.
      *  Режим «пауза» пропускается, «за стеной» — нет: отметка должна приходить ко всем.
      *  Запуски разнесены на 12 с, чтобы BLE-соединения к разным часам не наложились.
-     *  Используется и солнечной, и погодной веткой точного будильника. */
-    private static void strongMark(Context app) {
+     *  Используется и солнечной, и погодной веткой точного будильника.
+     *  ФИЧА 2: kind — вид отметки для очереди досылки (KIND_SUN / KIND_WEATHER);
+     *  после sendAlarmVibe запись в очереди гасится, чтобы досылка не продублировала её. */
+    private static void strongMark(Context app, String kind) {
         android.content.SharedPreferences sp =
                 app.getSharedPreferences("settings", Context.MODE_PRIVATE);
         Set<String> macs = SyncEngine.savedMacs(app);
@@ -513,6 +522,9 @@ public class AutoSyncWorker extends Worker {
             main.postDelayed(() -> {
                 try {
                     SyncEngine.get(app).sendAlarmVibe(mac);
+                    // ФИЧА 2: отметка ушла на часы — гасим её в очереди досылки,
+                    // чтобы на следующем тике dispatchDue не отправил её второй раз.
+                    PendingMarksStore.markPlayed(app, mac, kind);
                 } catch (Throwable t) {
                     LogStore.add(app, "Сильная отметка: ошибка для " + mac + ": " + t);
                 }
@@ -814,7 +826,7 @@ public class AutoSyncWorker extends Worker {
                     LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
                     LogStore.add(app, "Вибро-отметка (" + label + "): дельта до события "
                             + ((eventTime - now) / 1000L) + " с");
-                    strongMark(app);
+                    strongMark(app, PendingMarksStore.KIND_SUN);
                     notifyMark(app, label, true, eventTime);
                 }
             } else {
@@ -882,7 +894,7 @@ public class AutoSyncWorker extends Worker {
                         .format(new Date(eventTime));
                 LogStore.add(app, "Погодная отметка (осадки, " + when
                         + "): точный будильник сработал — сильная отметка на часы");
-                strongMark(app);
+                strongMark(app, PendingMarksStore.KIND_WEATHER);
                 notifyMark(app, "осадки " + when, true, eventTime);
             }
         } else {
@@ -916,7 +928,9 @@ public class AutoSyncWorker extends Worker {
     }
 
     /** Ставит/переносит погодный точный будильник по текущему прогнозу.
-     *  Вызывается после каждого обновления погоды (тик сводки, запуск синка). */
+     *  Вызывается после каждого обновления погоды (тик сводки, запуск синка).
+     *  ФИЧА 2: назначенная отметка попадает в очередь досылки (с дедупликацией),
+     *  отменённая прогнозом — из очереди гасится. */
     public static void scheduleNextWeatherAlarm(Context context) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
@@ -924,6 +938,9 @@ public class AutoSyncWorker extends Worker {
         if (at <= System.currentTimeMillis() + 30_000L) {
             // Осадков не обещано (или время уже прошло) — убираем будильник, если висел.
             try { am.cancel(weatherPendingIntent(context, 0)); } catch (Exception ignored) {}
+            // ФИЧА 2: отметки из очереди досылки гасим — осадков больше не будет,
+            // досылать нечего. Это и после штатного отыгрыша безопасно (уже погашено).
+            cancelWeatherMarks(context);
             return;
         }
         PendingIntent pi = weatherPendingIntent(context, at);
@@ -938,9 +955,29 @@ public class AutoSyncWorker extends Worker {
             try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi); } catch (Exception ignored) {}
             exact = false;
         }
+        // ФИЧА 2: прогноз обещает осадки — отметка попадает в очередь досылки.
+        // Повторные вызовы на каждом тике гасятся дедупликацией в store.
+        queueWeatherMarks(context, at);
         String when = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(at));
         LogStore.add(context, "Погодный будильник: вибро на часы в " + when
                 + (exact ? " (точный)" : " (неточный — разрешите точные будильники)"));
+    }
+
+    /** ФИЧА 2: записать погодную отметку в очередь досылки для всех непаузных часов. */
+    private static void queueWeatherMarks(Context context, long at) {
+        android.content.SharedPreferences sp =
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        for (String m : SyncEngine.savedMacs(context)) {
+            if ("pause".equals(sp.getString("mode_" + m, "normal"))) continue;
+            PendingMarksStore.add(context, m, PendingMarksStore.KIND_WEATHER, at);
+        }
+    }
+
+    /** ФИЧА 2: погасить погодные записи очереди для всех часов (прогноз отменился). */
+    private static void cancelWeatherMarks(Context context) {
+        for (String m : SyncEngine.savedMacs(context)) {
+            PendingMarksStore.markPlayed(context, m, PendingMarksStore.KIND_WEATHER);
+        }
     }
 
     private static PendingIntent sunPendingIntent(Context context, long eventTime) {
@@ -997,6 +1034,18 @@ public class AutoSyncWorker extends Worker {
             return;
         }
         boolean exact = armSunAlarm(context, next);
+
+        // ФИЧА 2: отметка записывается в очередь досылки в момент планирования.
+        // Если будильник штатно сработает — strongMark погасит запись через markPlayed.
+        // Если будильник не доставлен (телефон спал/убит) — ближайший тик сводки
+        // увидит опоздание и досвоёт отметку через dispatchDue.
+        // Повторные вызовы на каждом тике гасятся дедупликацией в store.
+        android.content.SharedPreferences spM =
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        for (String m : SyncEngine.savedMacs(context)) {
+            if ("pause".equals(spM.getString("mode_" + m, "normal"))) continue;
+            PendingMarksStore.add(context, m, PendingMarksStore.KIND_SUN, next);
+        }
 
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(next);
