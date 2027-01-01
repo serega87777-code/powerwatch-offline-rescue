@@ -10,8 +10,11 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.PowerManager;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -20,6 +23,13 @@ import java.util.regex.Pattern;
 /**
  * Ревизор Open PW Sync: read-only самопроверка живого приложения.
  * Ничего не планирует и не отменяет. Без внешних зависимостей (только SDK Android).
+ *
+ * Доработка 01.01 (ФИЧА 1 по бэклогу v2):
+ *  - Сохранённые часы теперь читаются из SyncEngine.savedMacs (настоящий список,
+ *    а не регексп по файлам; регексп оставлен как запасной путь, если список пуст).
+ *  - Для каждого часа показывается режим: обычный / пауза / за стеной / только время.
+ *  - Новая секция [Очередь досылки]: сводка PendingMarksStore (новые фичи ревизор видит).
+ *  - Новая секция [Погодная отметка]: что обещает прогноз и когда прозвенит будильник.
  */
 public final class SelfCheck {
 
@@ -40,6 +50,8 @@ public final class SelfCheck {
         checkNotifications(ctx, sb);   sb.append('\n');
         checkWorkManager(ctx, sb);     sb.append('\n');
         checkSavedWatches(ctx, sb);    sb.append('\n');
+        checkPendingMarks(ctx, sb);    sb.append('\n');
+        checkWeatherMark(ctx, sb);     sb.append('\n');
 
         sb.append("Ревизор только читает состояние — ничего не меняет.");
         return sb.toString();
@@ -179,40 +191,93 @@ public final class SelfCheck {
 
     private static void checkSavedWatches(Context ctx, StringBuilder sb) {
         sb.append("[Сохранённые часы]\n");
-        String[] prefNames = {
-                ctx.getPackageName() + "_preferences",
-                "settings", "prefs", "open_pw_sync", "OpenPWSync"
-        };
         Set<String> macs = new LinkedHashSet<>();
-        String foundFile = null;
-        for (String name : prefNames) {
-            try {
-                SharedPreferences p = ctx.getSharedPreferences(name, Context.MODE_PRIVATE);
-                Map<String, ?> all = p.getAll();
-                if (all == null || all.isEmpty()) continue;
-                for (Map.Entry<String, ?> e : all.entrySet()) {
-                    String v = String.valueOf(e.getValue());
-                    Matcher m = MAC.matcher(v);
-                    while (m.find()) {
-                        macs.add(m.group().toUpperCase());
-                        foundFile = name;
+        try {
+            // Основной путь: настоящий список из SyncEngine.
+            macs.addAll(SyncEngine.savedMacs(ctx));
+        } catch (Throwable ignored) {}
+
+        if (macs.isEmpty()) {
+            // Запасной путь: регексп по файлам настроек (как было раньше).
+            String[] prefNames = {
+                    ctx.getPackageName() + "_preferences",
+                    "settings", "prefs", "open_pw_sync", "OpenPWSync"
+            };
+            for (String name : prefNames) {
+                try {
+                    SharedPreferences p = ctx.getSharedPreferences(name, Context.MODE_PRIVATE);
+                    Map<String, ?> all = p.getAll();
+                    if (all == null || all.isEmpty()) continue;
+                    for (Map.Entry<String, ?> e : all.entrySet()) {
+                        String v = String.valueOf(e.getValue());
+                        Matcher m = MAC.matcher(v);
+                        while (m.find()) macs.add(m.group().toUpperCase(Locale.US));
                     }
-                    String k = e.getKey().toLowerCase();
-                    if (k.contains("mac") || k.contains("device") || k.contains("watch")) {
-                        if (foundFile == null) foundFile = name;
-                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
             }
         }
+
         if (macs.isEmpty()) {
-            sb.append("WARN: MAC-адреса не найдены в стандартных именах настроек\n");
-            sb.append("      (ревизор перебрал: ").append(prefNames.length).append(" имён)\n");
-        } else {
-            sb.append("OK: найдено MAC: ").append(macs.size());
-            if (foundFile != null) sb.append(" (файл: ").append(foundFile).append(")");
-            sb.append('\n');
-            for (String mac : macs) sb.append("      ").append(mac).append('\n');
+            sb.append("WARN: MAC-адреса не найдены — список часов пуст\n");
+            return;
+        }
+        sb.append("OK: найдено часов: ").append(macs.size()).append('\n');
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
+            for (String mac : macs) {
+                String mode = sp.getString("mode_" + mac, "normal");
+                String modeText;
+                boolean timeOnly = SyncEngine.isTimeOnlyMac(ctx, mac);
+                if ("pause".equals(mode)) modeText = "ПАУЗА — отметки и синк не приходят";
+                else if ("night".equals(mode)) modeText = "за стеной — только ночные страховки (01:00/06:00)";
+                else modeText = "обычный";
+                int batt = SyncEngine.lastBattFor(ctx, mac);
+                sb.append("      ").append(mac).append(" — ").append(modeText);
+                if (timeOnly) sb.append(" [ТОЛЬКО ВРЕМЯ: сильные отметки на эти часы не идут]");
+                if (batt >= 0) sb.append(", заряд ").append(batt).append("%");
+                sb.append('\n');
+            }
+        } catch (Throwable t) {
+            sb.append("SKIP: режимы часов не прочитаны (").append(t.getClass().getSimpleName()).append(")\n");
+        }
+    }
+
+    /** Секция по очереди досылки (ФИЧА 2): ревизор видит новые фичи сам. */
+    private static void checkPendingMarks(Context ctx, StringBuilder sb) {
+        sb.append("[Очередь досылки]\n");
+        try {
+            String d = PendingMarksStore.describe(ctx);
+            if (d == null || d.trim().isEmpty()) {
+                sb.append("INFO: очередь пуста — все отметки отыграны или досланы\n");
+            } else {
+                sb.append(d.trim()).append('\n');
+            }
+        } catch (Throwable t) {
+            sb.append("SKIP: очередь недоступна (").append(t.getClass().getSimpleName()).append(")\n");
+        }
+    }
+
+    /** Секция по погодной отметке: что обещает прогноз и когда прозвенит будильник. */
+    private static void checkWeatherMark(Context ctx, StringBuilder sb) {
+        sb.append("[Погодная отметка]\n");
+        try {
+            long at = Weather.scheduledVibeAt(ctx);
+            if (at > System.currentTimeMillis()) {
+                String when = new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+                        .format(new Date(at));
+                sb.append("OK: осадки обещаны — вибро-отметка запланирована на ").append(when).append('\n');
+            } else {
+                sb.append("INFO: осадков в ближайшем прогнозе нет — отметка не запланирована\n");
+            }
+            String line = Weather.cached(ctx);
+            if (line != null && !line.isEmpty()) {
+                sb.append("      Текущая погода (кэш): ").append(line).append('\n');
+            } else {
+                sb.append("      Кэш погоды пуст — сводка обновится на ближайшем тике\n");
+            }
+        } catch (Throwable t) {
+            sb.append("SKIP: погода недоступна (").append(t.getClass().getSimpleName()).append(")\n");
         }
     }
 }
