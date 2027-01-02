@@ -18,7 +18,11 @@ import java.util.Locale;
  *  и из памяти остаются только последние 20 записей.
  *  При экспорте каждая запись выпрямляется в одну строку, поэтому
  *  файл журнала занимает не больше ~300 строк и целиком помещается
- *  во вложение чата. */
+ *  во вложение чата.
+ *
+ *  Сборка №455: каждая запись дополнительно уходит на диск (LogDisk)
+ *  — файл pw_log.txt на внутренней памяти, переживает свайп приложения
+ *  и перезагрузку. Правка минимимальная: одна строка в add(). */
 public final class LogStore {
     private static final long RETENTION_MS = 24L * 60 * 60 * 1000;
     private static final int PART_SIZE = 300;
@@ -33,6 +37,10 @@ public final class LogStore {
     /** Добавляет запись в журнал и чистит записи старше 24 часов. */
     public static void add(Context c, String message) {
         try {
+            // НОВОЕ (№455): дубль каждой записи на диск — до ротации,
+            // чтобы на pw_log.txt попадало вообще всё, включая записи,
+            // которые потом уезжают в SD-часть или вычищаются по сроку.
+            LogDisk.append(c, message == null ? "" : message);
             JSONArray arr = new JSONArray(prefs(c).getString("entries", "[]"));
             long now = System.currentTimeMillis();
             JSONObject e = new JSONObject();
