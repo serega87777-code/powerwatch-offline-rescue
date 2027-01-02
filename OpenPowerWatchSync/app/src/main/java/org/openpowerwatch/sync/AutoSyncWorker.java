@@ -12,7 +12,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import androidx.annotation.NonNull;
 import androidx.work.BackoffPolicy;
@@ -66,6 +68,24 @@ public class AutoSyncWorker extends Worker {
     // Полный прогон на двух часах укладывается в ~2 мин, ретрай по Timeout
     // добавляет ещё 7 с и второй прогон — всё внутри окна с запасом.
     private static final long SYNC_RUNNING_GRACE_MS = 5 * 60_000L;
+
+    // === ОКНО БОДРОСТИ (№457) ===
+    // Точный будильник (солнечный и погодный) открывает partial wake lock
+    // на 90 секунд: CPU бодрствует, пока идут будильные BLE-соединения всех
+    // часов (0 с и 12 с, каждое живёт 4-5 с) и мостик до синка.
+    // Воркер, стартовав через 45 с, продлевает окно до конца синка — но не
+    // дольше потолка 10 минут от старта окна. Релиз — в finally, рядом с
+    // sync_running=false, и только собственником окна: если новая отметка
+    // успела открыть свежее окно, старый синк его не захлопнет (счётчик
+    // поколений). Каждый acquire — с жёстким таймаутом: протечка лок
+    // невозможна даже если что-то упадёт посреди синка.
+    private static final long WINDOW_FIRST_MS = 90_000L;
+    private static final long WINDOW_CAP_MS = 10 * 60_000L;
+    private static final Object WAKE_LOCK_GUARD = new Object();
+    private static PowerManager.WakeLock sWakeLock;
+    private static long sWindowStart = 0L;
+    private static long sWindowDeadline = 0L;
+    private static int sWindowGen = 0;
 
     private static final String CH_OK = "vibe_mark_ok";
     private static final String CH_ERR = "vibe_mark_err";
@@ -174,11 +194,16 @@ public class AutoSyncWorker extends Worker {
         setFlag(app, "sync_running", true);
         setLong(app, "sync_start_time", System.currentTimeMillis());
         LogStore.add(app, "Автосинк (" + kind + "): запуск");
+        // Окно бодрости: если будильная отметка недавно открывала лок — продлеваем
+        // его до конца синка (с потолком). Окно истекло — живём без лока: CPU
+        // во время doWork и так не спит, дублировать его не нужно.
+        final int[] windowTicket = extendWakeWindow(app);
         Result r;
         try {
             r = syncAll(kind);
         } finally {
             setFlag(app, "sync_running", false);
+            closeWakeWindow(app, windowTicket);
             scheduleNextSunSync(app);
         }
         setLong(app, "last_sync_time", System.currentTimeMillis());
@@ -422,6 +447,86 @@ public class AutoSyncWorker extends Worker {
     }
     private static void setLong(Context ctx, String key, long v) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong(key, v).apply();
+    }
+
+    // ================== ОКНО БОДРОСТИ (№457) ==================
+
+    private static String clock(long t) {
+        return new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(t));
+    }
+
+    /** Открывает (или обновляет) окно бодрости в момент срабатывания будильника.
+     *  Вызывается из SunAlarmReceiver перед сильной отметкой. */
+    private static void openWakeWindow(Context app) {
+        synchronized (WAKE_LOCK_GUARD) {
+            long now = System.currentTimeMillis();
+            try {
+                if (sWakeLock == null) {
+                    PowerManager pm =
+                            (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+                    if (pm == null) return;
+                    sWakeLock = pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK, "openpw:AlarmWindow");
+                    sWakeLock.setReferenceCounted(false);
+                }
+                boolean fresh = !sWakeLock.isHeld();
+                if (fresh) {
+                    sWindowStart = now;
+                    sWindowGen++;
+                }
+                long deadline = now + WINDOW_FIRST_MS;
+                long cap = sWindowStart + WINDOW_CAP_MS;
+                if (deadline > cap) deadline = cap;
+                if (deadline > now) {
+                    sWakeLock.acquire(deadline - now);
+                    sWindowDeadline = deadline;
+                }
+                if (fresh) {
+                    LogStore.add(app, "Окно бодрости: открыто — CPU не спит до "
+                            + clock(deadline));
+                }
+            } catch (Throwable t) {
+                LogStore.add(app, "Окно бодрости: не удалось открыть ("
+                        + t.getClass().getSimpleName() + ")");
+            }
+        }
+    }
+
+    /** Воркер продлевает окно до конца синка (с потолком 10 минут от старта окна).
+     *  Возвращает «билет» для закрытия или null, если окно уже истекло. */
+    private static int[] extendWakeWindow(Context app) {
+        synchronized (WAKE_LOCK_GUARD) {
+            try {
+                if (sWakeLock == null || !sWakeLock.isHeld()) return null;
+                long now = System.currentTimeMillis();
+                long cap = sWindowStart + WINDOW_CAP_MS;
+                if (cap <= now) return null;
+                sWakeLock.acquire(cap - now);
+                sWindowDeadline = cap;
+                LogStore.add(app, "Окно бодрости: продлено — CPU не спит до "
+                        + clock(cap) + " (потолок)");
+                return new int[]{ sWindowGen };
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+    }
+
+    /** Закрывает окно только если его никто не переоткрыл с момента продления
+     *  (счётчик поколений: свежая отметка успела открыть новое окно — старый
+     *  синк своё захлопывание отменяет). */
+    private static void closeWakeWindow(Context app, int[] ticket) {
+        if (ticket == null) return;
+        synchronized (WAKE_LOCK_GUARD) {
+            try {
+                if (sWakeLock != null && ticket[0] == sWindowGen) {
+                    sWakeLock.release();
+                    sWakeLock = null;
+                    sWindowDeadline = 0L;
+                    LogStore.add(app, "Окно бодрости: закрыто — синк завершён");
+                }
+            } catch (Throwable ignored) {}
+        }
     }
 
     public static void notifyMark(Context ctx, String label, boolean ok, long eventTime) {
@@ -826,6 +931,9 @@ public class AutoSyncWorker extends Worker {
                     LogStore.add(app, "Вибро-отметка (" + label + "): точный будильник сработал");
                     LogStore.add(app, "Вибро-отметка (" + label + "): дельта до события "
                             + ((eventTime - now) / 1000L) + " с");
+                    // Окно бодрости: CPU бодрствует, пока отыгрываются будильные
+                    // соединения всех часов и мостик до синка.
+                    openWakeWindow(app);
                     strongMark(app, PendingMarksStore.KIND_SUN);
                     notifyMark(app, label, true, eventTime);
                 }
@@ -894,6 +1002,8 @@ public class AutoSyncWorker extends Worker {
                         .format(new Date(eventTime));
                 LogStore.add(app, "Погодная отметка (осадки, " + when
                         + "): точный будильник сработал — сильная отметка на часы");
+                // Окно бодрости — так же, как для солнечной отметки.
+                openWakeWindow(app);
                 strongMark(app, PendingMarksStore.KIND_WEATHER);
                 notifyMark(app, "осадки " + when, true, eventTime);
             }
