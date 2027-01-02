@@ -28,9 +28,9 @@ public final class LogDisk {
     private static final long ROTATE_BYTES = 512 * 1024L;
     private static final long MIRROR_INTERVAL_MS = 15 * 60 * 1000L;
     private static final String MIRROR_NAME = "pw_log.txt";
-    // Реконструкция: если ключи не совпадут с реальными, зеркало молча не
-    // будет писать (внутренний журнал продолжит жить). Сверить с файлом настроек!
-    private static final String PREFS_FILE = "pw_prefs";
+    // Исправлено по факту сверкой с Backup.java: настройки SAF-папки живут
+    // в файле "backup" (не "pw_prefs"), ключ saf_folder совпал.
+    private static final String PREFS_FILE = "backup";
     private static final String KEY_SAF_FOLDER = "saf_folder";
 
     private static volatile long lastMirror = 0L;
