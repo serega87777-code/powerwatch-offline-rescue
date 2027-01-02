@@ -1,57 +1,44 @@
 package org.openpowerwatch.sync;
 
-import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileWriter;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 
-/** Журнал на диске (№455, v2 — коммит №455b): каждая запись LogStore
- *  дублируется в файл pw_log.txt во внутренней памяти приложения,
- *  плюс периодически выкладывается ЗЕРКАЛО журнала в SAF-папку
- *  («Папка бэкапа» на флеш-карте).
+/** Журнал на диске (№455 + №455b): каждая запись LogStore дублируется в файл
+ *  pw_log.txt во внутренней памяти приложения, а раз в 15 минут полный журнал
+ *  зеркалируется в SAF-папку на флеш-карте ("Папка бэкапа").
  *
  *  Правила:
  *  - запись идёт в отдельном потоке-одиночке — UI не блокируется;
- *  - при достижении 512 КБ внутренний файл переезжает в pw_log.old.txt,
+ *  - при достижении 512 КБ файл переезжает в pw_log.old.txt,
  *    а новый начинается с чистого листа — место не разрастается;
- *  - зеркало в SAF-папке — ОДИН файл pw_log.txt, перезаписывается раз
- *    в 15 минут (ничего не плодит), в него клеится старик + текущий,
- *    т.е. зеркало всегда содержит полный журнал;
- *  - первая выкладка зеркала происходит сразу после первого запуска —
- *    ждать 15 минут не надо;
- *  - любые ошибки записи глотаются: журнал на диске не может уронить
- *    приложение; нет SAF-папки — живёт только внутренний журнал;
+ *  - зеркало: ОДИН файл pw_log.txt в SAF-папке, ПЕРЕзапись (старик + текущий),
+ *    не чаще одного раза в 15 минут; первая выкладка — сразу при старте;
+ *  - любые ошибки глотаются: журнал не может уронить приложение;
  *  - метод path() отдаёт полный путь — пригодится для ревизора. */
 public final class LogDisk {
     private static final long ROTATE_BYTES = 512 * 1024L;
     private static final long MIRROR_INTERVAL_MS = 15 * 60 * 1000L;
-
-    // === НАСТРОЙКА SAF-ЗЕРКАЛА (проверить при встройке!) ===
-    // Имя файла настроек и ключ, в котором хранится дерево SAF-папки
-    // («Папка бэкапа»). В бэклоге фигурирует ключ "saf_folder" —
-    // если в реальном коде файл настроек или ключ другие, поправить
-    // эти две константы. Ошибка ключа не роняет приложение: зеркало
-    // просто молча не пишется.
+    private static final String MIRROR_NAME = "pw_log.txt";
+    // Реконструкция: если ключи не совпадут с реальными, зеркало молча не
+    // будет писать (внутренний журнал продолжит жить). Сверить с файлом настроек!
     private static final String PREFS_FILE = "pw_prefs";
     private static final String KEY_SAF_FOLDER = "saf_folder";
-    private static final String MIRROR_NAME = "pw_log.txt";
-    // ========================================================
+
+    private static volatile long lastMirror = 0L;
 
     private LogDisk() {}
 
     private static final java.util.concurrent.ExecutorService WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
-
-    private static volatile long lastMirror = 0L;
 
     private static File file(Context c) {
         return new File(c.getFilesDir(), "pw_log.txt");
@@ -92,91 +79,76 @@ public final class LogDisk {
                         java.util.Locale.US).format(new java.util.Date());
                 pw.println(stamp + "  " + line);
                 pw.close();
+                mirrorIfNeeded(app);
             } catch (Throwable ignored) {}
-            // Зеркало в SAF-папку: не чаще раза в 15 минут, первая — сразу.
-            scheduleMirror(app);
         });
     }
 
-    // ===================== ЗЕРКАЛО В SAF-ПАПКУ =====================
-
-    private static void scheduleMirror(Context app) {
-        long now = System.currentTimeMillis();
-        if (lastMirror != 0L && now - lastMirror < MIRROR_INTERVAL_MS) return;
-        lastMirror = now;
-        WORKER.execute(() -> mirror(app));
-    }
-
-    private static Uri treeUri(Context c) {
+    /** Зеркало №455b: полный журнал (старик + текущий) в SAF-папку.
+     *  Не чаще раза в 15 минут; первая выкладка — при первой же записи. */
+    private static void mirrorIfNeeded(Context app) {
         try {
-            android.content.SharedPreferences sp =
-                    c.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
-            String s = sp.getString(KEY_SAF_FOLDER, null);
-            if (s == null || s.length() == 0) return null;
-            return Uri.parse(s);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
+            long now = System.currentTimeMillis();
+            if (lastMirror != 0L && now - lastMirror < MIRROR_INTERVAL_MS) return;
+            lastMirror = now;
 
-    /** Находит файл pw_log.txt в дереве SAF или создаёт его.
-     *  Работает через DocumentsContract — без лишних зависимостей. */
-    private static Uri findOrCreate(ContentResolver r, Uri tree, String name) {
-        try {
-            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-                    tree, DocumentsContract.getTreeDocumentId(tree));
-            Cursor cur = null;
-            try {
-                cur = r.query(childrenUri, new String[]{
-                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME},
-                        null, null, null);
-                while (cur != null && cur.moveToNext()) {
-                    String dn = cur.getString(1);
-                    if (name.equals(dn)) {
-                        return DocumentsContract.buildDocumentUriUsingTree(
-                                tree, cur.getString(0));
+            SharedPreferences prefs = app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
+            String saved = prefs.getString(KEY_SAF_FOLDER, null);
+            if (saved == null || saved.isEmpty()) return;
+
+            Uri treeUri = Uri.parse(saved);
+            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri folder = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+
+            // Ищем уже существующее зеркало среди детей папки.
+            Uri existing = null;
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, treeDocId);
+            Cursor cur = app.getContentResolver().query(children, null, null, null, null);
+            if (cur != null) {
+                while (cur.moveToNext()) {
+                    int ci = cur.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                    int di = cur.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                    if (ci < 0 || di < 0) continue;
+                    if (MIRROR_NAME.equals(cur.getString(ci))) {
+                        existing = DocumentsContract.buildDocumentUriUsingTree(treeUri, cur.getString(di));
+                        break;
                     }
                 }
-            } finally {
-                if (cur != null) try { cur.close(); } catch (Throwable ignored) {}
+                cur.close();
             }
-            return DocumentsContract.createDocument(r, tree,
-                    DocumentsContract.Document.MIME_TYPE_TEXT_PLAIN, name);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
 
-    private static String readAll(File f) {
-        try {
-            if (!f.exists()) return "";
-            StringBuilder sb = new StringBuilder(4096);
-            BufferedReader br = new BufferedReader(
-                    new InputStreamReader(new FileInputStream(f), "UTF-8"));
-            String s;
-            while ((s = br.readLine()) != null) sb.append(s).append('\n');
-            br.close();
-            return sb.toString();
-        } catch (Throwable t) {
-            return "";
-        }
-    }
+            OutputStream out;
+            if (existing != null) {
+                // ПЕРЕзапись существующего файла ("wt" = write truncate)
+                out = app.getContentResolver().openOutputStream(existing, "wt");
+            } else {
+                // MIME текстового файла — строка "text/plain"
+                // (константы MIME_TYPE_TEXT_PLAIN в SDK нет — урок №455b).
+                Uri created = DocumentsContract.createDocument(
+                        app.getContentResolver(), folder, "text/plain", MIRROR_NAME);
+                if (created == null) return;
+                out = app.getContentResolver().openOutputStream(created, "wt");
+            }
+            if (out == null) return;
 
-    /** Полная перезапись зеркала: старик + текущий журнал. */
-    private static void mirror(Context app) {
-        try {
-            Uri tree = treeUri(app);
-            if (tree == null) return;
-            ContentResolver r = app.getContentResolver();
-            Uri doc = findOrCreate(r, tree, MIRROR_NAME);
-            if (doc == null) return;
-            String combined = readAll(oldFile(app)) + readAll(file(app));
-            OutputStream os = r.openOutputStream(doc, "wt");
-            if (os == null) return;
-            os.write(combined.getBytes("UTF-8"));
-            os.flush();
-            os.close();
+            // Содержимое зеркала: шапка + старик (если есть) + текущий файл.
+            out.write("--- Зеркало журнала Open PW Sync ---\n".getBytes("UTF-8"));
+            File o = oldFile(app);
+            if (o.exists()) out.write(readAll(o));
+            File f = file(app);
+            if (f.exists()) out.write(readAll(f));
+            out.flush();
+            out.close();
         } catch (Throwable ignored) {}
+    }
+
+    private static byte[] readAll(File f) throws Exception {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        FileInputStream in = new FileInputStream(f);
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        in.close();
+        return bos.toByteArray();
     }
 }
